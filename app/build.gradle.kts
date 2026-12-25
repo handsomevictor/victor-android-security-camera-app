@@ -106,3 +106,35 @@ dependencies {
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.androidx.test.runner)
 }
+
+// OCAM 以下全部是我们的，上游的部分不要动
+val ocam = Properties().apply { rootProject.file("app/src/ocam/version.properties").inputStream().use { load(it) } }
+android {
+    flavorDimensions += "app"
+    productFlavors {
+        create("ocam") {
+            dimension = "app"
+            applicationId = "app.ocam"
+            minSdk = 34
+            versionName = ocam.getProperty("name")
+            val (a, b, c) = ocam.getProperty("name").split(".").map { it.toInt() }
+            versionCode = a * 10000 + b * 100 + c                 // 和 tools/release.py 的算法一样
+            ndk { abiFilters += "arm64-v8a" }
+            buildConfigField("String", "REPO", "\"${ocam.getProperty("repo")}\"")
+            resValue("string", "ocam_name", "Original")
+        }
+    }
+    buildTypes {
+        create("trial") {                                         // 手机上试用的：和正式版一样经过优化，只是包名、名字、签名不同
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "ocam_name", "Original 试用")
+        }
+        getByName("debug") {
+            ndk { abiFilters += "x86_64" }                        // GitHub 上的模拟器是 x86_64
+            resValue("string", "ocam_name", "Original 调试")
+        }
+    }
+    androidResources { localeFilters += "zh-rCN" }
+}

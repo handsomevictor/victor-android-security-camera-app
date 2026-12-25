@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 我们自己的清单，会自动和上游的合并。上游的清单不改。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 上游在 buildTypes 里写死了 app_name，优先级比风味高，所以应用名用我们自己的字符串盖过去（PLAN.md 第 11 节）。 -->
+    <application
+        android:label="@string/ocam_name"
+        tools:replace="android:label" />
+
+</manifest>
