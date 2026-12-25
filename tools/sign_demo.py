@@ -3,7 +3,7 @@
 # dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois", "jpeglib", "pillow"]
 # ///
 # sign_demo.py：签名、时间说明、可选的联网时间戳、验证。用法：python sign_demo.py photo.jpg [video.mp4]
-import base64, datetime, json, os, sys, tempfile
+import base64, datetime, json, os, shutil, sys, tempfile
 from c2pa import Builder, C2paBuilderIntent as I, C2paDigitalSourceType as S, C2paSigningAlg as A, Context, Reader, Settings, Signer
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -57,7 +57,9 @@ def c2pa_sign(me, src, dst, record=None, tsa=None):     # 先写临时文件：�
     m = {"claim_generator_info": [{"name": "ocam", "version": "0.1"}]}
     if record: m["assertions"] = [{"label": LABEL, "data": record}]
     b = Builder(json.dumps(m), context=cfg(late=record is None)); b.set_intent(I.UPDATE) if record is None else b.set_intent(I.CREATE, S.DIGITAL_CAPTURE)
-    tmp = os.path.join(tempfile.mkdtemp(), os.path.basename(dst)); b.sign_file(src, tmp, Signer.from_callback(me.raw_sign, A.ES384, me.chain, tsa)); os.replace(tmp, dst)
+    d = tempfile.mkdtemp(); tmp = os.path.join(d, os.path.basename(dst))
+    try: b.sign_file(src, tmp, Signer.from_callback(me.raw_sign, A.ES384, me.chain, tsa)); os.replace(tmp, dst)
+    finally: shutil.rmtree(d, ignore_errors=True)   # 成不成功都把临时文件夹删掉
 def sign_photo(me, src, dst, commitments, when):        # src 是 ocam_ref.protect() 的成品，里面已有 OCAM1 段
     core = open(src, "rb").read(); rec = {"v": 1, "time": when, "commitments": [b64(c) for c in commitments], "signer": me.root, "pq": None}
     if me.pq: rec["pq"] = {"alg": "ML-DSA-65", "pub": b64(me.pq_pub), "sig": b64(me.pq.sign(R.pq_message(core, commitments, time_hash(when), der(me.root))))}

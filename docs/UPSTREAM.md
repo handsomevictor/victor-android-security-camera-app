@@ -11,3 +11,4 @@
 - 基于版本 95，这也是上游最新的正式版本。
 - 上游另有 5 个提交还没发布，等它发布再跟。
 - 我们盖过上游的文件：`res/layout/activity_main.xml`（目前只改了底色，用来验证“同名文件盖过上游”这个办法）、`res/drawable/ic_launcher_foreground.xml`、`res/values/ic_launcher_background.xml`。
+- 清单里盖过的：应用名，和 `CameraLauncher` 入口的名字（上游在这两处用了 `@string/app_name`）。更新上游以后，看它有没有新加用到 `@string/app_name` 的地方。

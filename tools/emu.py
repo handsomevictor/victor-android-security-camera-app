@@ -128,9 +128,9 @@ def test(names):
         if key and not value:
             continue
         r = adb("shell", "am instrument -w %s %s.test/androidx.test.runner.AndroidJUnitRunner" % ("-e %s '%s'" % (key, value) if key else "", TRIAL), check=False)
-        full = LOCAL / "tests/logs/instrument.txt"      # 完整的输出留一份，屏幕上只打印没过的名字和结尾
+        full = LOCAL / "tests/logs" / time.strftime("instrument-%m%d-%H%M%S.txt")      # 完整的输出每次留一份，屏幕上只打印没过的名字和结尾
         full.parent.mkdir(parents=True, exist_ok=True)
-        full.write_text(r.stdout, encoding="utf-8")
+        full.write_text("包：%s  范围：%s\n%s" % (TRIAL, value or "全部", r.stdout), encoding="utf-8")
         failed = re.findall(r"^\d+\) (\S+)$", r.stdout, re.M)
         known = {k["test"] for k in json.loads((ROOT / "tools/emu_baseline.json").read_text(encoding="utf-8"))["known"]}
         same, ours_bad = [f for f in failed if f in known], [f for f in failed if f not in known]

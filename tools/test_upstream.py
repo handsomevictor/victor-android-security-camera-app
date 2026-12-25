@@ -9,7 +9,8 @@
   下一版    改了接口所在函数的声明，加了一个按钮，加了一段 Build.MODEL 判断，用“上游的钥匙”签名
   再下一版  用别人的钥匙签名
   再下下版  没有签名
-check 和 merge 必须把下一版的三处改动都指出来，并且合并成功、接口插回去；后两版必须拒绝合并。
+check 必须把下一版的三处改动都指出来；merge 必须合并成功、把接口插回去；后两版必须拒绝合并。
+另外把上游的文件和我们的布局各弄坏一处，hooks 每次都必须变红（F23-1 的反面）。
 
 不碰真的仓库，不联网。签名用的两把钥匙是假的，只用于测试：现造在临时文件夹里，用完连文件夹一起删掉，哪里都不留。
 """
@@ -62,6 +63,36 @@ def release(u, tag, fake_key, note):                    # 在假的上游里发�
     git(u, "push", "-q", "origin", "HEAD:main", "refs/tags/" + tag)
 
 
+def spoiled(w):                                         # 把上游的文件或我们的布局各弄坏一处，hooks 每次都必须变红；弄完还原
+    import re
+    add = lambda line: lambda s: s.rstrip("\n") + "\n" + line + "\n"                                # noqa: E731
+    cases = [("上游的 .kt 多了一行", APP, add("val fakeExtra = 1")),
+             ("上游的 .kt 改了一个字", APP, lambda s: s.replace("import android.app.Application", "import android.app.Application ", 1)),
+             ("没登记的接口", APP, add("val fakeHook = 1 // OCAM 7")),
+             ("登记过的接口被删掉", SAVER, lambda s: s.replace(HOOK, "")),
+             ("登记过的接口被改写", SAVER, lambda s: s.replace("Hooks.photoUri(this)", "Hooks.photoUri(null)")),
+             ("在 .java 里冒充接口", "app/src/main/java/androidxc/exifinterface/media/ExifInterface.java", add("// OCAM 8")),
+             ("在根目录的 build.gradle.kts 里冒充接口", "build.gradle.kts", add("// OCAM 8")),
+             ("在上游的 strings.xml 后面冒充接口", "app/src/main/res/values/strings.xml", add("<!-- x --> // OCAM 8")),
+             ("app/build.gradle.kts 里上游的部分被改", "app/build.gradle.kts", lambda s: s.replace("compileSdk = ", "compileSdk =  ", 1)),
+             ("我们的布局少了一个控件", OUR_LAYOUT, lambda s: re.sub(r'android:id="@\+id/(\w+)"', 'android:id="@+id/fake_renamed"', s, count=1)),
+             ("上游的文件被删掉", APP, None)]
+    for what, f, change in cases:
+        p = w / f
+        old = p.read_text(encoding="utf-8")
+        if change is None:
+            p.unlink()
+        else:
+            assert change(old) != old, "这个测试要跟着上游改：%s" % what
+            p.write_text(change(old), encoding="utf-8")
+        code, out = upstream(w, "hooks")
+        p.write_text(old, encoding="utf-8")
+        assert code != 0 and "一行没动" not in out, "hooks 没发现：%s\n%s" % (what, out)
+    code, out = upstream(w, "hooks")
+    assert code == 0 and "一行没动" in out, out
+    print("通过  hooks：上游的文件或我们的布局弄坏 %d 种，每一种都变红" % len(cases), flush=True)
+
+
 def run(d):
     base = git(ROOT, "describe", "--tags", "--abbrev=0", "--match", "[0-9]*", "HEAD").stdout.strip()      # 我们现在基于的上游版本
     nxt, stranger, unsigned = (str(int(base) + i) for i in (1, 2, 3))
@@ -95,6 +126,7 @@ def run(d):
     git(w, "commit", "-q", "-m", "一个接口，一份布局")
     code, out = upstream(w, "hooks")
     assert code == 0 and "接口 1 个" in out and "一行没动" in out, out
+    spoiled(w)
 
     # 下一版：三处改动，上游签的
     swap(u / SAVER, OLD_FUN, NEW_FUN)
@@ -106,7 +138,8 @@ def run(d):
     assert code == 0 and "版本 %s 的签名：是 GrapheneOS 签的" % nxt in out, out
     assert "Build.MODEL" in out, "没指出和机型有关的改动：\n" + out
     assert "fake_new_button" in out, "没指出新加的按钮：\n" + out
-    print("通过  check：认出新版本的签名、和机型有关的改动、新加的按钮", flush=True)
+    assert "接口 1：函数的声明变了" in out, "没指出接口所在的函数声明变了：\n" + out
+    print("通过  check：认出新版本的签名，三处改动都指了出来（函数的声明、新加的按钮、和机型有关的判断）", flush=True)
 
     code, out = upstream(w, "merge")
     assert code == 0, out
@@ -116,7 +149,7 @@ def run(d):
     assert NEW_FUN + HOOK in saver, "接口没有插回新函数的第一行"
     assert git(w, "branch", "--show-current").stdout.strip() == "upstream-" + nxt and not git(w, "status", "--porcelain", "--untracked-files=no").stdout.strip()
     assert not git(w, "ls-files", ".github/dependabot.yml").stdout.strip(), "上游的自动任务没删掉"
-    print("通过  merge：没有冲突，接口插回去了，三处改动都指了出来", flush=True)
+    print("通过  merge：没有冲突，接口插回了新函数的第一行，提醒了函数的声明和新加的按钮", flush=True)
 
     # 别人签的、没签名的：都不合并
     head = git(w, "rev-parse", "HEAD").stdout

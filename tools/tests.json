@@ -11,7 +11,7 @@
     {"name": "模拟器：水印和加密", "paths": "^app/src/ocam/(java/app/ocam/(crypto|mark)|cpp)", "emu": ["app.ocam.crypto", "app.ocam.mark"]},
     {"name": "模拟器：签名", "paths": "^app/src/ocam/java/app/ocam/sign", "emu": ["app.ocam.sign"]},
     {"name": "模拟器：联网和更新", "paths": "^app/src/ocam/(java/app/ocam/net|AndroidManifest)", "emu": ["app.ocam.net"]},
-    {"name": "模拟器：界面", "paths": "^app/src/ocam/(java/app/ocam/ui|res)", "emu": ["app.ocam.ui"]},
+    {"name": "模拟器：界面", "paths": "^app/src/ocam/(java/app/ocam/ui|res|AndroidManifest)|^app/src/androidTestOcam/java/app/ocam/ui", "emu": ["app.ocam.ui"]},
     {"name": "全部模拟器测试", "full": true, "paths": "^app/src/main/", "emu": [], "minutes": 180}
   ]
 }

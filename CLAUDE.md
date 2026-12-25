@@ -69,6 +69,7 @@
 - 模拟器只用 `python3 tools/emu.py`，手机只用 `python3 tools/phone.py`。不能直接用 `adb`、`emulator` 和 Gradle 的安装任务。
 - 要用手机：先说清楚做什么、要多久，再运行 `python3 tools/phone.py allow 分钟数`，他点同意才能用。用完运行 `done`。
 - 手机没连上，或者他不在，就记进 `docs/DEVICE_CHECKLIST.md`，不要等。
+- 上游自带的测试里，原样的上游在本机模拟器上也不过的，登记在 `tools/emu_baseline.json`。只有对照过才能加，做法见 `docs/TESTS.md` 的 F1-1；加了要告诉作者。
 
 ## 这台电脑的资源
 

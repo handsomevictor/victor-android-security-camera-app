@@ -1,8 +1,9 @@
 # tsa_server.py：本地时间戳服务器，只用来测试。模拟器里访问 http://10.0.2.2:端口/ok
 # 路径决定行为：/ok 正常，/silent 不应答，/garbage 乱回，/500 报错
-import http.server, os, subprocess, sys, tempfile, threading, time
+import atexit, http.server, os, shutil, subprocess, sys, tempfile, threading, time
 def start(port=0, host="127.0.0.1"):
-    d = tempfile.mkdtemp(); f = lambda n: os.path.join(d, n); run = lambda *a: subprocess.run(["openssl", *a], check=True, capture_output=True)
+    d = tempfile.mkdtemp(); atexit.register(shutil.rmtree, d, True); f = lambda n: os.path.join(d, n);   # 里面是现造的假钥匙，退出时删掉
+    run = lambda *a: subprocess.run(["openssl", *a], check=True, capture_output=True)
     open(f("serial"), "w").write("01\n")
     open(f("ext"), "w").write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
     open(f("cnf"), "w").write(f"""[tsa]

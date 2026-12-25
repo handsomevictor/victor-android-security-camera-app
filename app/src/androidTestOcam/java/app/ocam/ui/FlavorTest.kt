@@ -1,6 +1,7 @@
 package app.ocam.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
@@ -37,6 +38,22 @@ class FlavorTest {
         val label = context.packageManager.getApplicationLabel(context.applicationInfo).toString()
         assertTrue("应用名是 $label", label == "Original" || label.startsWith("Original "))
         assertFalse("应用名里还有上游的名字：$label", label.contains("Camera", ignoreCase = true))
+    }
+
+    /** 每一个入口各有自己的名字：桌面图标、双击电源键、别的 App 调相机时的选择框。一个都不能露出上游的名字。 */
+    @Test
+    fun everyEntryPoint_showsOurName() {
+        val pm = context.packageManager
+        val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or PackageManager.MATCH_DISABLED_COMPONENTS
+        val info = pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        val components = info.activities.orEmpty().toList() + info.services.orEmpty().toList()
+        assertTrue("一个入口都没找到", components.any { it.name.endsWith("CameraLauncher") })
+        val upstreamName = context.getString(R.string.app_name)       // 上游的应用名，这个字符串我们改不了，只能不用它
+        val wrong = components.map { it.name.substringAfterLast('.') to it.loadLabel(pm).toString() }
+            .filter { (_, label) -> label == upstreamName || label.startsWith("Camera") }
+        assertTrue("这些入口还在用上游的名字：$wrong", wrong.isEmpty())
+        val launcher = components.first { it.name.endsWith("CameraLauncher") }.loadLabel(pm).toString()
+        assertTrue("相机入口的名字是 $launcher", launcher == "Original" || launcher.startsWith("Original "))
     }
 
     @Test

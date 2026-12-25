@@ -72,7 +72,19 @@ def functions(lines):                                           # [(名字, 声�
     return out
 
 
+def can_hook(f): return f == "settings.gradle.kts" or (f.startswith(MAIN + "/") and f.endswith(".kt"))        # 接口只能插在这些文件里
 def hook_files(): return [p for p in [ROOT / "settings.gradle.kts", *sorted((ROOT / MAIN).rglob("*.kt"))] if "// OCAM " in p.read_text(encoding="utf-8")]
+
+
+def moved(tag):                                                 # 新版本里，接口所在的函数还在不在、声明变没变
+    out = []
+    for h in hooks():
+        r = git("show", f"{tag}:{h['file']}", ok=False)
+        sigs = [f[1] for f in functions(r.stdout.split("\n")) if f[0] == h["fun"]] if r.returncode == 0 else []
+        if r.returncode: out.append(f"接口 {h['id']}：{h['file'].split('/')[-1]} 没有了")
+        elif h["fun"] and not sigs: out.append(f"接口 {h['id']}：函数 {h['fun']} 没有了")
+        elif h["fun"] and h["sig"] not in sigs: out.append(f"接口 {h['id']}：函数的声明变了，合并后检查写法：{sigs[0][:120]}")
+    return out
 
 
 def hooks():
@@ -122,6 +134,7 @@ def add_sums(xml, extra):
 def as_upstream(f, s, tag):                                     # 把我们加的部分拿掉以后的样子
     if f == GRADLE: return s.split(TAIL)[0].rstrip("\n") + "\n"
     if f == SUMS: old = sums(show(tag, f)); return show(tag, f) if old.items() <= sums(s).items() and s.split("<components>")[0] == show(tag, f).split("<components>")[0] else s
+    if not can_hook(f): return s                                # 别的文件不能有接口，行尾写了 “// OCAM 编号” 也算改动
     return "\n".join(x for x in s.split("\n") if not MARK.search(x))
 
 
@@ -175,6 +188,7 @@ def check():
         elif x.startswith("+") and PHONE.search(x): hits.append(f"{at}: {x[1:].strip()[:140]}")
     print("\n和机型有关的改动：" + ("没有" if not hits else "")); [print("  " + h) for h in hits]
     if m := layouts(tag): print("\n我们的布局要补的控件：" + "；".join(f"{f}：{'、'.join(v)}" for f, v in m.items()))
+    if m := moved(tag): print("\n接口要留意的：\n  " + "\n  ".join(m))
 
 
 def merge(tag=None):

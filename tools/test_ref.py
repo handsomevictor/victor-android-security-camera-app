@@ -10,11 +10,13 @@
 
 Kotlin 那边要写同样的规则（用 Kotest 的 kotest-property），一条都不能少。发现反例时，先把它变成一条固定的测试，再修。
 """
+import atexit
 import base64
 import io
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import tempfile
@@ -29,6 +31,7 @@ import ocam_ref as R  # noqa: E402
 
 TIMES = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 1
 TMP = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, TMP, True)                # 跑完把临时文件夹删掉
 K = R.derive(R.FAKE_TEST_RECOVERY_KEY)                  # 假的恢复密钥（字节 0 到 15），只用于测试
 RULES = []
 
@@ -55,20 +58,23 @@ def key_text(rk, rnd):
 
 @rule("恢复密钥抄错一个字符，几乎都能发现（漏掉的不超过千分之二）", 30)
 @given(raw16)
-def key_typo(rk):
-    s, miss = R.key_to_text(rk), 0
-    pos = [i for i, c in enumerate(s) if i > 4 and c != "-"]
-    for i in pos:
-        for c in R.B32:
-            miss += c != s[i] and R.text_to_key(s[:i] + c + s[i + 1:]) is not None
-    assert miss <= .004 * len(pos) * 31, miss           # 平均是 1/4096，留够余量
+def key_typo(seed):
+    miss = tried = 0
+    for n in range(8):                                  # 一次看 8 把密钥、六千多种抄错：只看一把的话样本太小，偶尔会冤枉好代码
+        s = R.key_to_text(R.sha(seed + bytes([n]))[:16])
+        for i in (i for i, c in enumerate(s) if i > 4 and c != "-"):
+            for c in R.B32:
+                if c != s[i]:
+                    tried += 1
+                    miss += R.text_to_key(s[:i] + c + s[i + 1:]) is not None
+    assert miss <= .002 * tried, (miss, tried)          # 平均是 1/4096，约 1.6 个；千分之二是 13 个，好代码超过它的机会不到一亿分之一
 
 
 # ---------- 隐形水印里的 128 位 ----------
 place = st.one_of(st.none(), st.tuples(st.floats(-90, 90), st.floats(-180, 180)))
 
 
-@rule("水印内容加密再解开，时间和编号不变，位置误差不超过 40 米", 600)
+@rule("水印内容加密再解开，时间和编号不变，位置误差不超过半格（纬度约 10 米，经度在赤道上约 19 米）", 600)
 @given(raw16, st.integers(0, 2**32 - 1), place, st.integers(0, 255), st.integers(0, 2**20 - 1))
 def mark(rk, t, where, kid, no):
     k = R.derive(rk)
@@ -77,7 +83,8 @@ def mark(rk, t, where, kid, no):
     if where is None:
         assert d["lat"] is None and d["lon"] is None
     else:
-        assert abs(d["lat"] - where[0]) < 180 / 2**20 * 2 and abs(d["lon"] - where[1]) < 360 / 2**20 * 2
+        half = lambda span: span / R.NONE20 / 2 * (1 + 1e-9)                    # noqa: E731  解出来的是格子的中心，所以最多差半格
+        assert abs(d["lat"] - where[0]) <= half(180) and abs(d["lon"] - where[1]) <= half(360), (where, d["lat"], d["lon"])
 
 
 @rule("随便一串数，或者换一把密钥，都解不开", 2000)
@@ -200,6 +207,9 @@ def carry(jpg, n, seed):
     blob = np.random.default_rng(seed).bytes(n)
     out = R.put_segments(jpg, blob)
     assert R.get_segments(out) == blob
+    for full in (65523, 65524):                         # 每次都压在边界上：一段刚好装满，和多出 1 个字节。不能只靠碰巧抽到大数
+        edge = bytes([seed % 256]) * full
+        assert R.get_segments(R.put_segments(jpg, edge)) == edge
     if n:
         assert (np.asarray(Image.open(io.BytesIO(out))) == np.asarray(Image.open(io.BytesIO(jpg)))).all()
     assert R.strip_c2pa(out) == out

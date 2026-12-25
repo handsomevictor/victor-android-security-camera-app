@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -76,10 +77,13 @@ def main(mode):
         return print("\n".join("%s：%s" % (n, c) for n, c, _ in todo))
     before, logs, bad, t0 = tree(), LOCAL / "tests/logs", [], time.time()
     logs.mkdir(parents=True, exist_ok=True)
+    tmp = LOCAL / "tmp" / ("test-%d" % os.getpid())     # 测试的临时文件放在本文件夹里，跑完删掉，不往系统的临时目录写
+    tmp.mkdir(parents=True, exist_ok=True)
     for i, (name, cmd, minutes) in enumerate(todo, 1):
         t, log = time.time(), logs / ("%02d.txt" % i)
         with open(log, "w", encoding="utf-8") as f:
-            p = subprocess.Popen(["nice", "-n", "10", "sh", "-c", cmd], cwd=ROOT, env=ours(), stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+            env = ours() if "emu.py" in cmd else {**ours(), "TMPDIR": str(tmp)}      # 模拟器不换：它在临时目录里放套接字，路径太长会连不上
+            p = subprocess.Popen(["nice", "-n", "10", "sh", "-c", cmd], cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 ok = p.wait(minutes * 60) == 0
                 why = "通过" if ok else "没过"
@@ -90,6 +94,7 @@ def main(mode):
         if not ok:
             bad.append(name)
             print("    " + "\n    ".join(log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-12:]), flush=True)
+    shutil.rmtree(tmp, ignore_errors=True)
     if bad:
         die("%d 项没过，修好再推：%s" % (len(bad), "、".join(bad)))
     if tree() != before:
