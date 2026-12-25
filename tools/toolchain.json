@@ -19,18 +19,21 @@
   "android_sdk": {
     "装到": ".local/android-sdk",
     "cmdline_tools": {
-      "用途": "sdkmanager 和 avdmanager，用来装下面的包、建模拟器",
+      "用途": "android 命令（装下面的包）和 avdmanager（建模拟器）",
       "version": "24.0",
       "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-17093898_latest.zip",
       "sha1": "5b48dd166df0f8c1fd468a2420f1b763df069a9c"
     },
     "packages": {
-      "platform-tools": "adb。只连本项目自己的模拟器（端口 15640），不看 USB",
-      "emulator": "模拟器程序",
-      "system-images;android-37.0;google_apis;arm64-v8a": "模拟器的系统镜像，Android 17"
+      "platform-tools": {"version": "37.0.3", "用途": "adb。只连本项目自己的模拟器（端口 15640），不看 USB"},
+      "emulator": {"version": "37.3.10", "用途": "模拟器程序"},
+      "system-images/android-37.0/google_apis/arm64-v8a": {"version": "8", "用途": "模拟器的系统镜像，Android 17"},
+      "platforms/android-37.0": {"version": "2", "用途": "编译用的 Android 17 接口，上游的 compileSdk 是 37"},
+      "build-tools/37.0.0": {"version": "37.0.0", "用途": "aapt2、apksigner 等，上游的 buildToolsVersion"}
     },
-    "按需": "编译时缺的 platforms、build-tools、ndk、cmake，Gradle 会自己装进 .local/android-sdk；要固定版本就加进 packages。",
-    "licenses": ["android-sdk-license", "android-sdk-preview-license"],
-    "许可说明": "装 Android SDK 要接受 Google 的许可协议。只有作者同意以后，才能带 --accept-licenses 运行。"
+    "按需": "编译时缺的 platforms、build-tools、ndk、cmake，Gradle 会自己装进 .local/android-sdk；装好以后把名字和版本补进 packages，以后就固定了。",
+    "licenses": ["android-sdk-license", "android-sdk-arm-dbt-license"],
+    "许可说明": "装 Android SDK 要接受 Google 的许可协议：android-sdk-license 管大部分工具，android-sdk-arm-dbt-license 管 ARM 的系统镜像。只有作者同意以后，才能带 --accept-licenses 运行。接受的记录在 .local/android-sdk/licenses/。",
+    "统计": "android 命令默认会向 Google 上报用了哪些命令和选项。setup_local.py 每次都带 --no-metrics；自己直接运行它时也要带上。"
   }
 }

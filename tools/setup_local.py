@@ -9,6 +9,9 @@
   python3 tools/setup_local.py sdk --accept-licenses    装 Android SDK。Google 的许可协议要作者先同意
   python3 tools/setup_local.py all --accept-licenses    全部
 
+Android SDK 的包用新的 android 命令装（sdkmanager 已经只是它的外壳）。它默认会向 Google 上报用了哪些命令，
+所以这里每次都带 --no-metrics。
+
 只用标准库，兼容 Python 3.9。只支持 Apple 芯片的 Mac。GitHub 上的自动任务自己装工具，不用这个脚本。
 """
 import hashlib
@@ -24,9 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ocam_env import JDK, LOCAL, ROOT, SDK, die, ours  # noqa: E402
 
 PLAN = json.loads((ROOT / "tools/toolchain.json").read_text(encoding="utf-8"))
+PACKAGES = PLAN["android_sdk"]["packages"]
 DOWNLOADS = LOCAL / "downloads"
 JAVA = {v: JDK / v / "Contents/Home" for v in PLAN["jdk"]}
-SDKMANAGER = SDK / "cmdline-tools/latest/bin/sdkmanager"
+ANDROID = SDK / "cmdline-tools/latest/bin/android"
 
 
 def fetch(url, algo, want):                             # 下载到 .local/downloads/，核对校验值；已有而且对得上就不再下
@@ -81,12 +85,21 @@ def jdk():
     props.write_text("\n".join(keep + ["%s=%s" % kv for kv in mine.items()]) + "\n", encoding="utf-8")
 
 
-def sdkmanager(*a, **kw):
-    return subprocess.run([str(SDKMANAGER), "--sdk_root=%s" % SDK, *a], env=ours(), text=True, **kw)
+def android_sdk(*a, **kw):                              # --no-metrics：不向 Google 上报用了哪些命令
+    return subprocess.run([str(ANDROID), "--no-metrics", "--sdk=%s" % SDK, "sdk", *a], env=ours(), text=True, **kw)
 
 
-def installed():
-    return {p for p in PLAN["android_sdk"]["packages"] if (SDK / p.replace(";", "/") / "package.xml").exists()}
+def version_of(package):                                # 装着的版本，从包自己的 package.xml 里读
+    f = SDK / package / "package.xml"
+    if not f.exists():
+        return ""
+    import re
+    m = re.search(r"<revision>(.*?)</revision>", f.read_text(encoding="utf-8", errors="replace"), re.S)
+    return ".".join(re.findall(r"<(?:major|minor|micro)>(\d+)<", m[1])) if m else "?"
+
+
+def missing():
+    return [p for p, spec in PACKAGES.items() if not version_of(p).startswith(spec["version"])]
 
 
 def sdk(accept):
@@ -95,14 +108,13 @@ def sdk(accept):
     if not JAVA["25"].exists():
         die("先装 JDK：python3 tools/setup_local.py jdk")
     tools = PLAN["android_sdk"]["cmdline_tools"]
-    if not SDKMANAGER.exists():
+    if not ANDROID.exists():
         unpack(fetch(tools["url"], "sha1", tools["sha1"]), SDK / "cmdline-tools/latest")
-    sdkmanager("--licenses", input="y\n" * 40, capture_output=True)
-    need = [p for p in PLAN["android_sdk"]["packages"] if p not in installed()]
+    need = missing()
     if need:
         print("安装 %s" % "、".join(need), flush=True)
-        if sdkmanager(*need, input="y\n" * 40, stdout=subprocess.DEVNULL).returncode:
-            die("sdkmanager 没装成。")
+        if android_sdk("install", "--force", *["%s@%s" % (p, PACKAGES[p]["version"]) for p in need], input="y\n" * 40, stdout=subprocess.DEVNULL).returncode:
+            die("没装成。单独运行一次看报错：%s --no-metrics --sdk=%s sdk install 包名" % (ANDROID.relative_to(ROOT), SDK.relative_to(ROOT)))
     check()
 
 
@@ -111,12 +123,12 @@ def check():
     for v, spec in PLAN["jdk"].items():
         ok &= has_jdk(v)
         print("%s  JDK %s（%s）%s" % ("有" if has_jdk(v) else "缺", v, spec["用途"], "" if has_jdk(v) else "，要的是 %s" % spec["version"]))
-    print("%s  Android SDK 的命令行工具" % ("有" if SDKMANAGER.exists() else "缺"))
-    ok &= SDKMANAGER.exists()
-    have = installed()
-    for p, why in PLAN["android_sdk"]["packages"].items():
-        ok &= p in have
-        print("%s  %s（%s）" % ("有" if p in have else "缺", p, why))
+    print("%s  Android SDK 的命令行工具" % ("有" if ANDROID.exists() else "缺"))
+    ok &= ANDROID.exists()
+    lack = missing()
+    for p, spec in PACKAGES.items():
+        ok &= p not in lack
+        print("%s  %s %s（%s）%s" % ("缺" if p in lack else "有", p, spec["version"], spec["用途"], "，现在装着的是 %s" % version_of(p) if p in lack and version_of(p) else ""))
     print("都在 %s 里。" % LOCAL.relative_to(ROOT) if ok else "缺的用 python3 tools/setup_local.py all --accept-licenses 装（许可协议要作者先同意）。")
     return ok
 

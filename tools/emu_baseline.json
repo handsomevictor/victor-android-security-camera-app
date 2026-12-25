@@ -1,0 +1,12 @@
+{
+  "说明": "上游自带的模拟器测试里，在本机模拟器上“原样的上游也不过”的那几条。tools/emu.py test 碰到它们不过时不算失败，但每次都会打印出来。别的测试不过、或者进程崩溃，照样算失败。",
+  "规矩": "只有对照过的才能加进来：把原样的上游（git archive 版本号）编出来，装进本项目的模拟器，跑同一条测试，它也不过，才算。写明日期和原因。哪天它能过了，就从这里删掉。做法见 docs/TESTS.md 的 F1-1。GitHub 上的模拟器不看这张表。",
+  "upstream": "95",
+  "known": [
+    {"test": "recording_asTheStorageRunsLow_stopsAndIsSaved(app.grapheneos.camera.StorageRunningOutRegressionTest)", "checked": "2026-12-25", "why": "等录像自己停下，30 秒超时。模拟器录得慢，电脑忙的时候更慢"},
+    {"test": "recording_whenTheStorageFillsUp_keepsWhatWasRecorded(app.grapheneos.camera.StorageRunningOutRegressionTest)", "checked": "2026-12-25", "why": "同上，等存储写满，30 秒超时"},
+    {"test": "tappedMode_whenTheNextTouchIsCancelled_reachesTheCamera(app.grapheneos.camera.TouchDuringTabGlideRegressionTest)", "checked": "2026-12-25", "why": "要在标签滑动的动画中间插进一次触摸，模拟器慢了就赶不上"},
+    {"test": "tappedMode_whileTheNextTouchIsDown_reachesTheCameraBeforeTheShutter(app.grapheneos.camera.TouchDuringTabGlideRegressionTest)", "checked": "2026-12-25", "why": "同上"},
+    {"test": "leavingACaptureSessionWhileRecording_defersThePreview(app.grapheneos.camera.VideoCapturerRegressionTest)", "checked": "2026-12-25", "why": "时过时不过：三次里过了一次。原样的上游也一样"}
+  ]
+}

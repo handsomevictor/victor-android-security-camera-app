@@ -13,6 +13,7 @@
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from ocam_env import ADB_PORT, EMU_PORT, LOCAL, ROOT, TRIAL, ask_server, die, ou
 
 NAME, SERIAL = "ocam", "emulator-%d" % EMU_PORT
 PACKAGES = json.loads((ROOT / "tools/toolchain.json").read_text(encoding="utf-8"))["android_sdk"]["packages"]
-IMAGE = next(p for p in PACKAGES if p.startswith("system-images;"))     # 系统镜像的版本只写在 toolchain.json 一处
+IMAGE = next(p for p in PACKAGES if p.startswith("system-images/")).replace("/", ";")   # 系统镜像的版本只写在 toolchain.json 一处
 PID, LOG = LOCAL / "emu.pid", LOCAL / "emu.log"
 
 
@@ -51,7 +52,9 @@ def server():                                           # 我们自己的 adb �
 def booted():
     r = adb("shell", "getprop sys.boot_completed; getprop ro.boot.qemu; getprop ro.kernel.qemu", check=False)
     rows = r.stdout.split()
-    return r.returncode == 0 and len(rows) >= 2 and rows[0] == "1" and "1" in rows[1:]
+    if not (r.returncode == 0 and len(rows) >= 2 and rows[0] == "1" and "1" in rows[1:]):
+        return False
+    return "package:" in adb("shell", "pm path android", check=False).stdout      # 开完机以后安装服务还要再等一会儿，没好就装会报 still booting
 
 
 def up(window=False, photo=None):
@@ -69,7 +72,7 @@ def up(window=False, photo=None):
         with open(avd / (NAME + ".avd/config.ini"), "a") as f:
             f.write("hw.ramSize=4096\nhw.cpu.ncore=4\ndisk.dataPartition.size=8G\nhw.keyboard=yes\n")
     camera = "imagefile:%s" % Path(photo).resolve() if photo else "emulated"
-    cmd = ["nice", "-n", "10", tool("emulator"), "-avd", NAME, "-port", str(EMU_PORT), "-no-audio", "-no-boot-anim", "-no-snapshot", "-camera-back", camera]
+    cmd = ["nice", "-n", "10", tool("emulator"), "-avd", NAME, "-port", str(EMU_PORT), "-no-audio", "-no-boot-anim", "-no-snapshot", "-no-metrics", "-camera-back", camera]   # -no-metrics：不向 Google 上报使用统计
     p = subprocess.Popen(cmd + ([] if window else ["-no-window"]), env=ours(), stdout=open(LOG, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     PID.write_text(str(p.pid))                          # nice 会原地变成 emulator，进程号不变
     end = time.time() + 300
@@ -125,8 +128,20 @@ def test(names):
         if key and not value:
             continue
         r = adb("shell", "am instrument -w %s %s.test/androidx.test.runner.AndroidJUnitRunner" % ("-e %s '%s'" % (key, value) if key else "", TRIAL), check=False)
-        print(r.stdout.strip()[-4000:])
-        ok = ok and "\nOK (" in "\n" + r.stdout and "OK (0 tests)" not in r.stdout and "FAILURES!!!" not in r.stdout and "Process crashed" not in r.stdout
+        full = LOCAL / "tests/logs/instrument.txt"      # 完整的输出留一份，屏幕上只打印没过的名字和结尾
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_text(r.stdout, encoding="utf-8")
+        failed = re.findall(r"^\d+\) (\S+)$", r.stdout, re.M)
+        known = {k["test"] for k in json.loads((ROOT / "tools/emu_baseline.json").read_text(encoding="utf-8"))["known"]}
+        same, ours_bad = [f for f in failed if f in known], [f for f in failed if f not in known]
+        if same:                                        # 原样的上游在这台模拟器上也不过的，不算我们的，见 tools/emu_baseline.json
+            print("%d 条没过，但原样的上游也不过（tools/emu_baseline.json）：\n  %s" % (len(same), "\n  ".join(same)))
+        if ours_bad:
+            print("没过的 %d 条（完整输出在 %s）：\n  %s" % (len(ours_bad), full.relative_to(ROOT), "\n  ".join(ours_bad)))
+        print(r.stdout.strip()[-(1500 if ours_bad or not failed else 200):])
+        ran = re.search(r"^(?:OK \((\d+) tests?\)|Tests run: (\d+),\s+Failures: (\d+))", r.stdout, re.M)
+        count, fails = (int(ran[1] or ran[2]), int(ran[3] or 0)) if ran else (0, -1)
+        ok = ok and count > 0 and fails == len(failed) and not ours_bad and "Process crashed" not in r.stdout
     if not ok:
         sys.exit(1)
 

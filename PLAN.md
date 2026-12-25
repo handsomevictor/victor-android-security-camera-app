@@ -147,6 +147,10 @@
 │   ├── sign_demo.py       签名、时间说明、验证的参考代码
 │   ├── test_ref.py        参考代码的随机测试
 │   ├── test_tools.py      红线脚本自己的测试
+│   ├── test_upstream.py   跟着上游更新的测试：在临时仓库里造假的新版本（F23-2）
+│   ├── test_web.py        验证网页的测试：在无界面的 Chrome 里和参考代码对结果
+│   ├── setup_local.py     把 JDK、Android SDK、模拟器装进 .local/
+│   ├── toolchain.json     上面这些工具的版本、下载地址、校验值
 │   └── 其他               标准答案、假的时间戳网站、上游的签名公钥
 └── web-verify/            给别人验证照片用的网页
 ```
@@ -608,7 +612,7 @@ GrapheneOS 出了新版相机，一条命令换上去。
 测试：
 
 - F23-1 Mac：`tools/upstream.py hooks` 显示“上游的文件除了接口行，一行没动；布局的控件齐全”。每一步做完都要跑。
-- F23-2 Mac：在临时仓库里造一个新版本，改一个函数的声明，加一个按钮，加一段 `Build.MODEL` 判断。`check` 和 `merge` 三处都能指出来；把签名换成别人的，拒绝合并。
+- F23-2 Mac：在临时仓库里造一个新版本，改一个函数的声明，加一个按钮，加一段 `Build.MODEL` 判断。`check` 和 `merge` 三处都能指出来；把签名换成别人的，拒绝合并。已经写成 `uv run tools/test_upstream.py`。
 
 ### F24 应用更新
 
@@ -1067,15 +1071,16 @@ dependencies {
   |---|---|---|
   | JDK 25（运行 Gradle）、JDK 17（编译，和上游一样） | `.local/jdk/25`、`.local/jdk/17` | `setup_local.py jdk` |
   | Android SDK：命令行工具、`platform-tools`、`emulator`、系统镜像 | `.local/android-sdk/` | `setup_local.py sdk --accept-licenses` |
-  | 编译时用到的 platforms、build-tools、ndk、cmake | `.local/android-sdk/` | Gradle 按需自己装 |
-  | 模拟器（AVD）和它的数据、试用版的签名钥匙 | `.local/android/` | `tools/emu.py`、Gradle |
+  | 编译时用到的 platforms、build-tools、ndk、cmake | `.local/android-sdk/` | 第一次用到时 Gradle 自己装，装好以后补进 `toolchain.json` 固定下来 |
+  | 模拟器（AVD）和它的数据、试用版的签名钥匙、Android 工具自己的设置 | `.local/android/` | `tools/emu.py`、Gradle、Android 工具 |
   | Gradle 的缓存和设置 | `.local/gradle/` | Gradle；`gradle.properties` 由 `setup_local.py` 写，只认上面两个 JDK |
   | Python 包和 uv 自己下载的 Python | `.local/uv-cache/`、`.local/uv-python/` | `uv run` |
   | npm 的下载缓存 | `.local/npm-cache/` | `npm ci` |
   | 下载下来的安装包 | `.local/downloads/` | `setup_local.py`，装好以后可以删 |
   | 测试记录、日志、临时文件、随机测试的记录 | `.local/tests/`、`.local/tmp/`、`.local/hypothesis/` | `tools/test.py`、Hypothesis |
 
-- 装 Android SDK 要接受 Google 的许可协议（`android-sdk-license`、`android-sdk-preview-license`）。这要作者亲口同意，CC 不能自己加上 `--accept-licenses`。
+- 装 Android SDK 要接受 Google 的许可协议（`android-sdk-license`，以及 ARM 系统镜像的 `android-sdk-arm-dbt-license`）。这要作者亲口同意，CC 不能自己加上 `--accept-licenses`。要装的包换了，许可也可能跟着换，先看清楚是哪几份再问作者。
+- Android SDK 新的 `android` 命令默认会向 Google 上报用了哪些命令和选项（`sdkmanager` 现在只是它的外壳）。`setup_local.py` 每次都带 `--no-metrics`；模拟器用 `-no-metrics` 启动。不要绕开脚本直接运行这些命令。
 - 这些变量由 `tools/ocam_env.py` 定下，`.claude/settings.json` 和 `session.py` 在 CC 启动时设好，不要改，也不要清掉：`ANDROID_ADB_SERVER_PORT`、`ADB_USB`、`ADB_MDNS`、`ADB_EMU`、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`JAVA_HOME`、`GRADLE_USER_HOME`、`ANDROID_USER_HOME`、`ANDROID_AVD_HOME`、`UV_CACHE_DIR`、`UV_PYTHON_INSTALL_DIR`、`npm_config_cache`、`HYPOTHESIS_STORAGE_DIRECTORY`。
 - 还在用电脑上原有的：`python3`、`uv`、`node`、`git`、`gh` 这几个程序本身，只运行，不改它们的设置。程序运行时系统会往它自己的临时目录写短命的文件，这一点避免不了；CC 自己跑测试时把 `TMPDIR` 指到 `.local/tmp`。
 - 只有手机例外：`tools/phone.py` 用电脑上原有的那个 adb 服务（端口 5037），因为手机是和别的项目共用的。它只在作者同意以后才发命令，见 7.4。
@@ -1241,7 +1246,7 @@ CC 不用自己的记忆目录：它在仓库外面，护栏会拦。要长期�
 
 - 上游在模拟器里能编译、安装、拍照，F1-1 有基准结果。
 - F23-1、F23-2、F26-1、F26-2。
-- `web-verify` 能构建，拖进 `test_ref.py` 签出来的样张，结果和 `sign_demo.py` 相同。
+- `web-verify` 能构建，拖进 `test_ref.py` 签出来的样张，结果和 `sign_demo.py` 相同。已经写成 `uv run tools/test_web.py`：在无界面的 Chrome 里验 11 种样张，并确认网页没有往外发请求。
 
 同时提醒作者给一批照片。没给之前，先用公开照片。
 
