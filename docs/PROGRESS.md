@@ -4,9 +4,9 @@
 
 ## 现在在哪
 
-**第 0 步“准备”：本地的部分做完了，等作者同意推送。**（2026-12-25）
+**第 0 步“准备”：本地的部分做完了。作者说可以继续，`ocam-base` 已推送；PR 要等 GitHub 上的 `main` 换好才能开。**（2026-12-25）
 
-分支 `ocam-base`，都已提交，还没有推送过。
+分支 `ocam-base`。
 
 ## 第 0 步做了什么
 
@@ -18,34 +18,41 @@
 | 4 接上底子 | 做完。基于 GrapheneOS Camera 95，签名验过 |
 | 5 `upstream.py hooks` | “一行没动” |
 | 6 风味盖过上游 | 能编译，底色变了，上游的测试结果和原样的上游相同 |
-| 7 名字、图标、包名 | 名字和图标换成了自己的。包名 `app.ocam`：Google Play 上没有这个包，网上也没搜到有人用。**要作者定下来** |
-| 8 上游测试的基准 | 136 条里 5 条不过，原样的上游也一样，见 `docs/TESTS.md` |
+| 7 名字、图标、包名 | 名字和图标换成了自己的。**包名作者定了：`app.ocam`**（2026-12-25）。显示名还没定，见下面 |
+| 8 上游测试的基准 | 136 条里 5 条不过，原样的上游也一样。**作者同意接受这张表**（2026-12-25），要补测的见 `docs/TESTS.md` |
 | 9 参考代码、验证网页 | 都通过 |
-| 10 `tools/test.py`、推送、草稿 PR、`github_setup.py` | 本地测试通过。**推送、PR、`github_setup.py` 都等作者同意** |
+| 10 `tools/test.py`、推送、草稿 PR、`github_setup.py` | 本地测试通过，分支已推送。**草稿 PR 等 `main` 换好；`github_setup.py` 等作者同意** |
 | 11 提醒作者 | 见下面 |
 
 过关条件里还差：F26-2（要推送以后才能测）。
 
 ## 等作者的
 
-1. 看过要推上去的内容以后，说“可以”，才推送 `ocam-base`、开草稿 PR。
-2. PR 在 GitHub 上跑完一次以后，同意运行 `python3 tools/github_setup.py`（改仓库设置，每次都要同意）。
-3. 定包名：就用 `app.ocam`，还是改成 `io.github.用户名.ocam`。装上正式版以后不能改。
-4. `TODO.md` 里的：开谷歌开发者账号；生成发布密钥并存三份；登记这个 App。
-5. 拷 30 张手机照片到 `testdata/phone/`。没给之前先用公开照片。
-6. 决定下面“护栏的漏洞”要不要修（护栏的文件要作者同意才能改）。
-7. `origin/main` 上最早的那个提交用的不是 noreply 邮箱。作者同意改写历史，本地已经改好：`main` 和 `ocam-base` 都换成了 noreply 的新提交，内容没变。GitHub 上还是旧的：强推被护栏拦下，要作者自己运行 `git push --force-with-lease origin main`。推完以后旧提交凭编号还能打开，要彻底清掉得找 GitHub 客服。
-8. 作者在 GitHub 的 Settings → Emails 里打开“Keep my email addresses private”。不打开的话，在 GitHub 上合并 PR 时又会带上真邮箱。
-9. 定显示名：作者觉得 `Original` 不好听。改名只动 `app/build.gradle.kts` 末尾的 `ocam_name` 和文档，包名和文件格式不受影响。
+1. **把 GitHub 上的 `main` 换成 noreply 邮箱的那个提交。** 本地已经改好，内容没变。CC 不能强推，提交检查也不让直接推 `main`，所以要作者自己运行，只这一次带 `--no-verify`：`git push --no-verify --force-with-lease origin main`。推完以后旧提交凭编号还能打开；作者说清不掉也没关系，不找客服。
+2. `main` 换好以后 CC 开草稿 PR、测 F26-2。PR 在 GitHub 上跑完一次以后，同意运行 `python3 tools/github_setup.py`（改仓库设置，每次都要同意）。
+3. 在 GitHub 的 Settings → Emails 里打开“Keep my email addresses private”。不打开的话，在 GitHub 上合并 PR 时又会带上真邮箱。
+4. **定显示名。** 作者觉得 `Original` 不好听，`Veracam` 也不要（vera 没什么人认识），倾向 `Sealed Cam`。查过：商店和网上没搜到叫 Sealed Cam、Sealed Camera 的 App（没查商标）。作者说“就叫 Sealed Cam”再改：`app/build.gradle.kts` 末尾的 `ocam_name`、`PLAN.md`、`design/`、验证网页、保存照片的文件夹名 `Pictures/Original/`。包名和文件格式不用动。
+5. `TODO.md` 里的：开谷歌开发者账号；生成发布密钥并存三份；登记这个 App。
+6. 拷 30 张手机照片到 `testdata/phone/`。没给之前先用公开照片。
 
-## 验收时发现、留给作者决定的：护栏的漏洞
+## 作者已经定了的（2026-12-25）
 
-护栏的文件不能自己改，所以只记在这里。
+- 包名用 `app.ocam`。ocam 只是内部代号，显示名改了它也不用跟着改。
+- 接受 `tools/emu_baseline.json` 里的 5 条。
+- 最早那个提交改成 noreply 邮箱，可以改写历史。
+- 同意修护栏，已修，见下面。
+- Google 的统计：能关的都关。
 
-- Gradle 的安装任务有几种写法没被拦：任务名缩写（如 `./gradlew cAT`）、`sh ./gradlew connectedAndroidTest`、`bash gradlew uninstallAll`。这些任务会去找默认的 adb 服务，可能碰到手机和别的项目。现在靠自觉：只用 `tools/emu.py`。
-- 护栏自己的文件能用命令行改掉（`sed -i`、重定向、`rm`、`chmod`），用编辑工具改才会先问。
-- 护栏里关于 `sdkmanager` 的提示还是旧的说法（以为 SDK 是共用的）。
-- `tools/phone.py` 在电脑上没有 adb 服务在跑的时候，会用 `.local/` 里的 adb 在默认端口起一个。
+## 护栏：2026-12-25 修过的
+
+作者同意后改了 `.claude/hooks/guard.py`，测试见 `docs/TESTS.md`。
+
+- Gradle 的安装任务：缩写（`cAT`、`iOD`）、大小写不同的写法、`sh ./gradlew 任务`、`. ./gradlew`、`java -jar gradle-wrapper.jar`、带覆盖率报告的任务，现在都拦。
+- 护栏自己的文件：命令行里改、删、挪、改权限、用 git 换回旧版本，一律拦；一行代码里提到它们也拦。`.claude/settings.local.json` 也算护栏的文件（它能把钩子关掉）。
+- `sdkmanager` 和 `android sdk install` 一律拦，提示改成“只通过 `tools/setup_local.py`”。
+- `tools/phone.py` 没有改：没有 adb 服务时在默认端口开一个是有意的，见 `docs/LESSONS.md` 第 22 条。
+
+拦不到的几种见 `docs/LESSONS.md` 第 21 条。
 
 ## 留给后面几步的
 
@@ -70,4 +77,4 @@
 
 ## 下一步
 
-作者同意以后：推送，开草稿 PR，测 F26-2，运行 `github_setup.py`。然后做第 1 步。
+`main` 换好以后：开草稿 PR，测 F26-2，作者同意后运行 `github_setup.py`。然后做第 1 步。
