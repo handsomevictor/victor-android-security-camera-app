@@ -2,9 +2,10 @@
   "说明": "tools/test.py 照这张表挑要跑的测试。paths 是正则，匹配改过的文件；写了新功能就在这里加一行。emu 是模拟器测试的包名或类名，空列表表示全部。",
   "suites": [
     {"name": "上游的文件没动", "paths": ".", "run": "uv run tools/upstream.py hooks", "minutes": 1},
-    {"name": "红线脚本", "paths": "^(tools/|\\.claude/|\\.githooks/|\\.github/)", "run": "uv run tools/test_tools.py", "minutes": 5},
+    {"name": "跟着上游更新", "paths": "^tools/(upstream|test_upstream)\\.py|^tools/(allowed_signers|hooks\\.json)|^app/src/ocam/res/layout", "run": "uv run tools/test_upstream.py", "minutes": 3},
+    {"name": "红线脚本","paths": "^(tools/|\\.claude/|\\.githooks/|\\.github/)", "run": "uv run tools/test_tools.py", "minutes": 5},
     {"name": "参考代码", "paths": "^tools/(ocam_ref|sign_demo|tsa_server|test_ref)\\.py|^tools/vectors\\.json", "run": "uv run tools/test_ref.py", "minutes": 5},
-    {"name": "验证网页", "paths": "^web-verify/", "run": "npm --prefix web-verify ci --no-audit --no-fund && npm --prefix web-verify run build", "minutes": 5},
+    {"name": "验证网页", "paths": "^web-verify/|^tools/(test_web|sign_demo|ocam_ref|tsa_server)\\.py", "run": "npm --prefix web-verify ci --no-audit --no-fund && npm --prefix web-verify run build && uv run tools/test_web.py", "minutes": 5},
     {"name": "单元测试和随机测试", "paths": "^(app/|gradle/|build\\.gradle|settings\\.gradle)", "run": "./gradlew -q testOcamDebugUnitTest", "minutes": 10},
     {"name": "模拟器：处理和保存", "paths": "^app/src/ocam/(java/app/ocam/(Hooks|pipeline|library)|cpp)", "emu": ["app.ocam.pipeline", "app.ocam.library"]},
     {"name": "模拟器：水印和加密", "paths": "^app/src/ocam/(java/app/ocam/(crypto|mark)|cpp)", "emu": ["app.ocam.crypto", "app.ocam.mark"]},
