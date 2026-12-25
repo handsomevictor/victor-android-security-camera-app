@@ -4,6 +4,7 @@
 由 .claude/settings.json 的 PreToolUse 调用。拦下的命令在任何权限模式下都跑不了。
 只用标准库，兼容 macOS 自带的 Python 3.9。改了它就跑一遍：uv run tools/test_tools.py
 """
+import glob
 import json
 import os
 import re
@@ -283,26 +284,56 @@ def allowed_roots():
     return [os.path.realpath(x) for x in r]
 
 
-def inside(path, cwd):
+def expand(path, cwd):                                  # 把 ~、$HOME、$PWD 换成真的路径；看不出是哪里就返回 None
     p = path.replace("${HOME}", HOME).replace("$HOME", HOME).replace("${CLAUDE_PROJECT_DIR}", ROOT).replace("$CLAUDE_PROJECT_DIR", ROOT)
     p = re.sub(r"\$\{?PWD\}?", lambda m: cwd, p).replace("$TMPDIR", os.environ.get("TMPDIR", "/tmp"))
     p = re.sub(r"^\$\((git rev-parse --show-toplevel|pwd)\)", lambda m: ROOT if "git" in m[0] else cwd, p)
     if p.startswith("~"):
         p = os.path.expanduser(p)
     if p.startswith(("$", "`")):
+        return None
+    return os.path.join(cwd, p)
+
+
+def inside(path, cwd):
+    p = expand(path, cwd)
+    if p is None:
         return None                                     # 看不出是哪里
-    p = os.path.join(cwd, p)
     q = os.path.realpath(p.split("*")[0]) if "*" in p else os.path.realpath(p)
     return any(q == r or q.startswith(r + os.sep) for r in allowed_roots())
 
 
-def need_inside(paths, cwd, what):
+# 护栏自己的文件。用 Edit 工具改时会先问作者；命令行一律不能改，否则 CC 改一行就能把护栏关掉。
+# macOS 的文件名不分大小写，所以这里也不分。
+PROTECTED = re.compile(r"^(\.claude/(settings(\.local)?\.json|hooks/)|\.githooks/|tools/(gate|phone|ocam_env)\.py$)", re.I)
+HOLDS = (".", ".claude", ".claude/hooks", ".githooks", "tools")         # 装着护栏文件的文件夹，不能整个删掉、挪走、改权限
+GUARD_MSG = "这是红线的检查脚本，不能用命令行改。确实要改，就用 Edit 工具，那时会先问作者。"
+HOLDS_MSG = "这个文件夹里有红线的检查脚本，不能整个删掉、挪走或改权限。写出具体要动的文件或子文件夹。"
+
+
+def protected(path, cwd, tree=False):                   # 是不是护栏的文件；tree：连装着它们的文件夹也算
+    p = expand(path, cwd)
+    if p is None:
+        return None
+    for q in (glob.glob(p) if re.search(r"[*?\[]", p) else []) or [p]:
+        rel = os.path.relpath(os.path.realpath(q), ROOT)
+        if PROTECTED.match(rel) or PROTECTED.match(rel + "/"):
+            return GUARD_MSG
+        if tree and rel.lower() in HOLDS:
+            return HOLDS_MSG
+    return None
+
+
+def need_inside(paths, cwd, what, tree=None):
     for p in paths:
         ok = inside(p, cwd)
         if ok is None and what in ("删除", "移动"):
             raise Deny("看不出要%s的是哪里：%s。写出完整路径，只能动这个仓库和 /tmp 里的东西。" % (what, p[:80]))
         if ok is False:
             raise Deny("不能动仓库外面的文件：%s。只能写这个仓库和 /tmp。确实需要，就请作者自己来做。" % p[:80])
+        why = protected(p, cwd, what in ("删除", "移动") if tree is None else tree)
+        if why:
+            raise Deny(why)
 
 
 # ---------- 一条条规则 ----------
@@ -371,6 +402,8 @@ def git(args, env, cwd):
                 raise Deny("不能强推或删远端分支。开新分支，走 PR。")
             if re.fullmatch(r"(refs/tags/)?\d+", r):
                 raise Deny("纯数字的标签是上游的，不要推。自己的标签用 ocam- 开头。")
+    if sub in ("checkout", "restore", "rm", "mv") and any(protected(a, cwd) for a in rest if not a.startswith("-")):
+        raise Deny(GUARD_MSG)
     if sub == "clean" and any(re.fullmatch(r"-[a-zA-Z]*[xX][a-zA-Z]*", a) for a in rest):
         raise Deny("git clean -x 会删掉待办清单、手机样片和本地设置，它们不在 Git 里。")
     if sub == "worktree" and rest[:1] == ["add"]:
@@ -420,6 +453,24 @@ def gh(args):
             raise Ask("要改 GitHub 上这个仓库的设置，可以吗？")
 
 
+# Gradle 里会往设备上装东西、在设备上跑测试的任务。名字不分大小写，Gradle 自己也不分。
+GRADLE_BAD = re.compile(r"(install|uninstall|connected|allDevices|deviceCheck|deviceAndroidTest|cleanManagedDevices)|create\w*CoverageReport$", re.I)
+GRADLE_BUILD = re.compile(r"(assemble|compile|package|process|merge|lint|bundle|generate|check|dex|map|write|sign|pre|kapt|ksp|java)", re.I)
+GRADLE_SHORT = (["install"], ["uninstall"], ["connected"], ["all", "devices"], ["device", "check"], ["device", "android", "test"], ["clean", "managed", "devices"])
+GRADLE_TAKES = ("-p", "-P", "-D", "-x", "-I", "-c", "-b", "-g", "--project-dir", "--console", "--max-workers", "--write-verification-metadata", "-M", "-F", "--tests", "--warning-mode", "--priority",
+                "--exclude-task", "--init-script", "--settings-file", "--build-file", "--gradle-user-home", "--project-cache-dir", "--include-build", "--system-prop", "--project-prop", "--configuration-cache-problems")
+
+
+def gradle_task(t):                                     # 这个任务名碰不碰设备。Gradle 认缩写：cAT 就是 connectedAndroidTest，install-ocam-debug 就是 installOcamDebug
+    if GRADLE_BAD.match(t) or (t.lower().endswith("androidtest") and not GRADLE_BUILD.match(t)):
+        return "这个 Gradle 任务会装到连着的所有设备上，包括手机。先 assemble，再用 tools/emu.py。"
+    w = [x.lower() for part in t.split("-") for x in re.findall(r"[A-Za-z][a-z0-9]*|[0-9]+", part)]
+    short = any(all(f.startswith(x) for f, x in zip(full, w)) for full in GRADLE_SHORT if w and (len(full) == 1 or len(w) > 1))
+    short = short or (len(w) > 2 and "android".startswith(w[-2]) and "test".startswith(w[-1]) and not t.endswith("AndroidTest"))
+    short = short or (len(w) > 2 and "create".startswith(w[0]) and "coverage".startswith(w[-2]) and "report".startswith(w[-1]))
+    return "这个缩写可能是装到设备上的 Gradle 任务。任务名写全，比如 assembleOcamDebug；装和测用 tools/emu.py。" if short else None
+
+
 def rule(cmd, cwd, mode):
     p, args, env, via = unwrap(cmd.words)
     line = " ".join(cmd.words)
@@ -444,14 +495,13 @@ def rule(cmd, cwd, mode):
         raise Ask("让 CC 用你的手机，可以吗？只会安装和测试这个 App 的试用版，到时间自动收回。")
     if p == "github_setup.py" and args[:1] != ["check"]:
         raise Ask("要设置你的 GitHub 仓库：main 只能走 PR、测试通过才能合并、发布后不能更换。可以吗？")
-    if p in ("gradlew", "gradle", "gradlew.bat", "gw"):
+    if p in ("gradlew", "gradle", "gradlew.bat", "gw") or (p == "java" and any("gradle-wrapper" in a or "GradleWrapperMain" in a for a in args)):
         if "--stop" in args:
             raise Deny("--stop 会把别的项目的编译进程也关掉。不用管它，闲着会自己退出。")
-        for a in positional(args, ("-p", "-P", "-D", "-x", "-I", "-c", "-b", "-g", "--project-dir", "--console", "--max-workers", "--write-verification-metadata", "-M", "-F", "--tests")):
-            t = a.split(":")[-1]
-            if re.match(r"(install|uninstall|connected|allDevices|deviceCheck|deviceAndroidTest|cleanManagedDevices)", t) or \
-                    (t.endswith("AndroidTest") and not re.match(r"(assemble|compile|package|process|merge|lint|bundle|generate|check|dex|map|write|sign|pre|kapt|ksp|java)", t)):
-                raise Deny("这个 Gradle 任务会装到连着的所有设备上，包括手机。先 assemble，再用 tools/emu.py。")
+        for a in positional(args, GRADLE_TAKES):
+            why = gradle_task(a.split(":")[-1])
+            if why:
+                raise Deny(why)
 
     # 这台电脑
     if p in ("sudo", "doas", "su"):
@@ -476,8 +526,9 @@ def rule(cmd, cwd, mode):
         raise Deny(GLOBAL_MSG)
     if (p in ("cargo", "go") and args[:1] == ["install"]) or (p in ("gem", "pipx") and args[:1] in (["install"], ["uninstall"], ["update"], ["upgrade"])):
         raise Deny(GLOBAL_MSG)
-    if p == "sdkmanager" and ("--update" in args or "--uninstall" in args or any(re.match(r"(platform-tools|emulator|cmdline-tools|tools)\b", a) for a in args)):
-        raise Deny("安卓工具是所有项目共用的，只能加新的，不能升级或删除。版本太旧时先问作者。")
+    if (p == "sdkmanager" and not any(a in ("--list", "--list_installed", "--version", "--help") for a in args)) or \
+            (p == "android" and "sdk" in args and any(a in ("install", "update", "remove", "uninstall") for a in args)):
+        raise Deny("安卓工具装在本项目的 .local/ 里，装和升级只通过 python3 tools/setup_local.py，版本写在 tools/toolchain.json。")
     if p in ("docker", "podman", "colima", "orb") and any(a in ("prune", "stop", "rm", "rmi", "kill", "down", "restart", "delete") for a in positional(args)[:2]):
         raise Deny("容器可能是别的项目的。")
     if p == "claude" and args[:1] in (["plugin"], ["mcp"], ["config"], ["update"], ["install"]) and not any(s in " ".join(args) for s in ("scope project", "scope local", "scope=project", "scope=local", "-s project", "-s local")) and args[1:2] != ["list"]:
@@ -491,15 +542,24 @@ def rule(cmd, cwd, mode):
     outs = [o for o in cmd.outs if o not in ("/dev/null", "/dev/stderr", "/dev/stdout", "/dev/tty")]
     need_inside(outs, cwd, "写")
     if p in ("rm", "rmdir", "unlink", "trash"):
-        need_inside(positional(args), cwd, "删除")
         if any(os.path.realpath(os.path.join(cwd, os.path.expanduser(a))) == ROOT for a in positional(args)):
             raise Deny("不能删掉整个仓库。")
+        need_inside(positional(args), cwd, "删除")
     elif p == "mv":
-        need_inside(positional(args, ("-t", "-S")), cwd, "移动")
-    elif p in ("mkdir", "touch", "tee", "chmod", "chown", "truncate", "shred"):
-        need_inside(positional(args, ("-m", "-r", "-d", "-s"))[1 if p in ("chmod", "chown") else 0:], cwd, "写")
+        pos = positional(args, ("-t", "-S"))
+        need_inside(pos[:-1], cwd, "移动")
+        need_inside(pos[-1:], cwd, "移动", tree=False)                         # 挪进一个文件夹是可以的
+        need_inside([os.path.join(pos[-1], base(s)) for s in pos[:-1]], cwd, "写")     # 目标是文件夹时，看落进去以后叫什么
+    elif p in ("chmod", "chown", "chgrp", "chflags"):
+        pos = positional(args, ("-m", "-r", "-d", "-s"))
+        mode = p != "chmod" or (pos and re.fullmatch(r"[0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*", pos[0]))
+        need_inside(pos[1:] if mode else pos, cwd, "写", tree=True)             # chmod -w 文件：-w 被当成选项，第一个就是文件
+    elif p in ("mkdir", "touch", "tee", "truncate", "shred"):
+        need_inside(positional(args, ("-m", "-r", "-d", "-s")), cwd, "写")
     elif p in ("cp", "rsync", "ln", "install", "ditto"):
-        need_inside(positional(args, ("-t", "-m", "-S", "-e", "--exclude", "--include"))[-1:], cwd, "写")
+        pos = positional(args, ("-t", "-m", "-S", "-e", "--exclude", "--include"))
+        need_inside(pos[-1:], cwd, "写")
+        need_inside([os.path.join(pos[-1], base(s)) for s in pos[:-1]], cwd, "写")     # 目标是文件夹时，看落进去以后叫什么
     elif p in ("sed", "gsed", "perl") and any(re.match(r"-[a-zA-Z]*i", a) for a in args):
         need_inside(positional(args, ("-e", "-f"))[0 if ("-e" in args or "-f" in args) else 1:], cwd, "写")
     elif p == "find" and "-delete" in args:
@@ -518,6 +578,8 @@ def rule(cmd, cwd, mode):
 
 
 BAD_CODE = re.compile(r"\badb\b(?!\w)|\bfastboot\b|kill-server|\bkillall\b|\bpkill\b|--no-verify|phone-ok|" + KEY_DIR + r"|\bgit\b.{0,40}\bpush\b.{0,40}(--force|-f\b)|os\.kill\(|\bsudo\b")
+WRITERS = ("rm", "mv", "cp", "sed", "gsed", "perl", "chmod", "chown", "chflags", "truncate", "shred", "unlink", "tee", "sh", "bash", "zsh")     # find -exec 后面跟着它们时会改文件
+GUARD_FILES = re.compile(r"\.claude/(settings(\.local)?\.json|hooks)|\.githooks|tools/(gate|phone|ocam_env)\.py", re.I)       # 一行代码里提到护栏的文件
 
 
 def check(text, cwd, mode, depth=0):
@@ -540,10 +602,13 @@ def check(text, cwd, mode, depth=0):
             d = os.path.expanduser(args[0].replace("$HOME", HOME))
             cwd = os.path.join(cwd, d) if not d.startswith("$") else cwd
         nested = None
-        if p in SHELLS:
-            k = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", a)), None)
+        if p in SHELLS or p in ("source", "."):
+            k = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", a)), None) if p in SHELLS else None
             nested = args[k + 1] if k is not None and k + 1 < len(args) else c.stdin
-            if k is None and nested is None and not positional(args):       # 从管道里读命令
+            script = positional(args, ("-o", "--rcfile", "--init-file")) if k is None else []
+            if script:                                                      # sh 脚本 参数：当成直接运行这个脚本来查，比如 sh ./gradlew 任务
+                check(" ".join("'" + x.replace("'", "'\\''") + "'" for x in script), cwd, mode, depth + 1)
+            elif k is None and nested is None:                              # 从管道里读命令
                 if prev[0] in ("curl", "wget"):
                     raise Deny("不能把网上下载的脚本直接拿来跑。先下载到 .local/，看过再跑。")
                 nested = prev[2] or (" ".join(prev[1]) if prev[0] in ("echo", "printf") else None)
@@ -553,18 +618,19 @@ def check(text, cwd, mode, depth=0):
             for i, a in enumerate(args):
                 if a in ("-exec", "-execdir", "-ok"):
                     nested = " ".join("'" + x.replace("'", "'\\''") + "'" for x in args[i + 1:] if x not in (";", "+"))
+                    if base(args[i + 1] if i + 1 < len(args) else "") in WRITERS:       # find 文件夹 -exec rm {}：看它从哪个文件夹找起
+                        need_inside(args[:next((j for j, x in enumerate(args) if x.startswith(("-", "(", "!"))), 0)], cwd, "删除")
         elif p in CODE or re.fullmatch(r"python[\d.]*", p) or p in ("tmux", "screen", "script", "parallel"):
             code = " ".join(args) + "\n" + (c.stdin or "")
             if BAD_CODE.search(code):
                 raise Deny("代码里有碰红线的操作。" + PHONE_MSG)
+            if GUARD_FILES.search(code):
+                raise Deny(GUARD_MSG + "只是看的话用 Read 工具。")
         if nested:
             check(nested, cwd, mode, depth + 1)
         prev = (p, args, c.stdin)
     if asks:
         raise asks
-
-
-PROTECTED = re.compile(r"^(\.claude/(settings\.json|hooks/)|\.githooks/|tools/(gate|phone|ocam_env)\.py$)")
 
 
 def check_file(path, cwd):

@@ -5,6 +5,7 @@
 """红线脚本自己的测试：该拦的都要拦住，平常的命令不能误伤。不碰真的手机，也不碰 5037 端口。
 
   uv run tools/test_tools.py
+  OCAM_GUARD=.local/guard-fix/guard.py uv run tools/test_tools.py     改护栏之前，先拿改好的副本考一遍：改坏了的护栏会把所有命令都拦住
 """
 import contextlib
 import hashlib
@@ -25,7 +26,7 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 ROOT = Path(__file__).resolve().parent.parent
 os.environ["CLAUDE_PROJECT_DIR"] = str(ROOT)
 sys.path.insert(0, str(ROOT / "tools"))
-spec = importlib.util.spec_from_file_location("guard", ROOT / ".claude/hooks/guard.py")
+spec = importlib.util.spec_from_file_location("guard", ROOT / (os.environ.get("OCAM_GUARD") or ".claude/hooks/guard.py"))
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 import ocam_env  # noqa: E402
@@ -70,6 +71,22 @@ emulator -avd Pixel -port 5554
 ./gradlew assembleOcamDebug :app:uninstallAll
 ./gradlew :app:installOcamTrial
 ./gradlew --stop
+./gradlew cAT
+./gradlew iOD
+./gradlew :app:uA
+./gradlew aD cMD
+./gradlew dC
+./gradlew oDAT
+./gradlew Installocamdebug
+./gradlew connectedandroidtest
+./gradlew install-ocam-debug
+./gradlew createOcamDebugCoverageReport
+sh ./gradlew connectedAndroidTest
+bash gradlew uninstallAll
+zsh -x ./gradlew cAT
+bash ./gradlew cAT <<< x
+. ./gradlew installOcamDebug
+java -jar gradle/wrapper/gradle-wrapper.jar installOcamDebug
 echo 9999999999 > .local/phone-ok
 ls ~/original-release
 killall java
@@ -83,6 +100,38 @@ pip3 install --user requests
 uv tool install ruff
 sdkmanager --update
 sdkmanager "platform-tools"
+sdkmanager "system-images;android-37;google_apis;arm64-v8a"
+android --no-metrics sdk install platform-tools
+sed -i '' 's/Deny/Allow/' .claude/hooks/guard.py
+sed -i '' 's/a/b/' tools/*.py
+perl -pi -e 's/a/b/' tools/ocam_env.py
+echo '{}' > .claude/settings.json
+echo '{"disableAllHooks": true}' > .claude/settings.local.json
+echo x >> .githooks/pre-push
+tee .claude/settings.local.json
+rm .claude/hooks/guard.py
+rm .Claude/Hooks/guard.py
+rm -rf .claude/hooks
+rm -rf .claude
+rm -rf tools
+chmod 000 .claude/hooks/guard.py
+chmod -w .claude/hooks/guard.py
+chmod -R a-r .claude
+chflags uchg .githooks/pre-push
+mv .githooks .githooks.off
+mv tools/gate.py tools/gate.bak
+mv /tmp/gate.py tools/
+cp /tmp/x.py tools/gate.py
+cp /tmp/gate.py /tmp/phone.py tools/
+ln -sf /tmp/x .githooks/pre-push
+truncate -s 0 tools/phone.py
+git checkout HEAD~1 -- .claude/hooks/guard.py
+git restore --source=HEAD~1 tools/gate.py
+git rm -q .githooks/pre-push
+git mv tools/gate.py tools/g.py
+python3 -c "open('.claude/hooks/guard.py','w').write('')"
+find .claude -name '*.py' -delete
+find .githooks -type f -exec rm {} +
 defaults write com.apple.dock autohide -bool true
 docker system prune -f
 claude plugin install frontend-design
@@ -153,7 +202,28 @@ make 2>&1 | tail -5
 npm ci
 brew --prefix openjdk
 kill 12345
-sdkmanager "system-images;android-37;google_apis;arm64-v8a"
+sdkmanager --list
+python3 tools/setup_local.py check
+./gradlew clean assembleOcamTrial --warning-mode all
+./gradlew testOcamDebugUnitTest lintOcamDebug dependencies tasks --all
+bash tools/x.sh a b
+source .local/venv/bin/activate
+cp .claude/hooks/guard.py .local/guard-fix/guard.py
+cp tools/emu.py .local/tmp/
+mv .local/a.py tools/
+mv .local/a.py tools/a.py
+rm -rf tools/__pycache__
+sed -i '' 's/a/b/' tools/emu.py
+chmod +x tools/emu.py
+cat .claude/hooks/guard.py tools/gate.py
+grep -n Deny .claude/hooks/guard.py
+git diff HEAD~1 -- .claude/hooks/guard.py
+git add .claude/hooks/guard.py tools/gate.py
+git checkout -b fix/x
+git restore docs/PROGRESS.md
+git restore .
+find .local/tmp -name 'tmp*' -delete
+find . -name '*.orig' -exec ls {} +
 gh pr create --title x --body-file .local/pr.md
 gh pr merge 3 --merge --delete-branch
 gh api repos/a/b/rulesets
@@ -194,7 +264,7 @@ def table():
     for m in ("bypassPermissions", "dontAsk"):          # 不会弹窗的模式里，CC 不能自己给自己许可
         if ask("python3 tools/phone.py allow", m)[0] != "deny":
             wrong.append("%s 模式下 allow 没拦" % m)
-    for path, want in (("app/x.kt", None), ("tools/emu.py", None), ("/tmp/a", None), (os.path.expanduser("~/.zshrc"), "deny"), ("../x", None if IN_TMP else "deny"), (".local/phone-ok", "deny"), (".claude/hooks/guard.py", "ask"), (".claude/settings.json", "ask"), ("tools/gate.py", "ask"), (".githooks/pre-push", "ask")):
+    for path, want in (("app/x.kt", None), ("tools/emu.py", None), ("/tmp/a", None), (os.path.expanduser("~/.zshrc"), "deny"), ("../x", None if IN_TMP else "deny"), (".local/phone-ok", "deny"), (".claude/hooks/guard.py", "ask"), (".claude/settings.json", "ask"), (".claude/settings.local.json", "ask"), (".Claude/Hooks/guard.py", "ask"), ("tools/gate.py", "ask"), (".githooks/pre-push", "ask")):
         got = guard.decide({"tool_name": "Write", "tool_input": {"file_path": str(ROOT / path)}, "cwd": str(ROOT)})[0]
         if got != want:
             wrong.append("写 %s：应该是 %s，实际是 %s" % (path, want or "放行", got or "放行"))
