@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""把这个项目要用的工具装进仓库里的 .local/：JDK 25、JDK 17、Android SDK（含模拟器）。
+
+不动仓库外面的任何东西，也不用全局的 JDK、SDK 和模拟器。装什么版本、从哪下载、校验值是多少，
+都写在 tools/toolchain.json；下载下来先核对校验值，对不上就停。装好的不重复装。
+
+  python3 tools/setup_local.py check                    只看缺什么，不下载
+  python3 tools/setup_local.py jdk                      装两个 JDK，并写好 .local/gradle/gradle.properties
+  python3 tools/setup_local.py sdk --accept-licenses    装 Android SDK。Google 的许可协议要作者先同意
+  python3 tools/setup_local.py all --accept-licenses    全部
+
+只用标准库，兼容 Python 3.9。只支持 Apple 芯片的 Mac。GitHub 上的自动任务自己装工具，不用这个脚本。
+"""
+import hashlib
+import json
+import platform
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ocam_env import JDK, LOCAL, ROOT, SDK, die, ours  # noqa: E402
+
+PLAN = json.loads((ROOT / "tools/toolchain.json").read_text(encoding="utf-8"))
+DOWNLOADS = LOCAL / "downloads"
+JAVA = {v: JDK / v / "Contents/Home" for v in PLAN["jdk"]}
+SDKMANAGER = SDK / "cmdline-tools/latest/bin/sdkmanager"
+
+
+def fetch(url, algo, want):                             # 下载到 .local/downloads/，核对校验值；已有而且对得上就不再下
+    DOWNLOADS.mkdir(parents=True, exist_ok=True)
+    dest = DOWNLOADS / url.rsplit("/", 1)[1].replace("%2B", "+")
+    digest = lambda p: hashlib.new(algo, p.read_bytes()).hexdigest()               # noqa: E731
+    if not (dest.exists() and digest(dest) == want):
+        part = dest.with_name(dest.name + ".part")
+        print("下载 %s" % url, flush=True)
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ocam-setup"}), timeout=60) as r, open(part, "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+        if digest(part) != want:
+            part.unlink()
+            die("下载的文件校验值对不上，已经删掉：%s" % url)
+        part.replace(dest)
+    return dest
+
+
+def unpack(archive, target):                            # 解到临时文件夹，再把里面唯一的那个文件夹挪到 target
+    tmp = target.with_name(target.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    cmd = ["unzip", "-q", str(archive), "-d", str(tmp)] if archive.suffix == ".zip" else ["tar", "-xzf", str(archive), "-C", str(tmp)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    inner = [p for p in tmp.iterdir() if not p.name.startswith(".")]
+    if r.returncode or len(inner) != 1:
+        die("解不开 %s：%s" % (archive.name, r.stderr.strip()[-300:]))
+    shutil.rmtree(target, ignore_errors=True)
+    inner[0].replace(target)
+    shutil.rmtree(tmp)
+
+
+def java_version(home):
+    f = home / "release"
+    return dict(x.split("=", 1) for x in f.read_text().splitlines() if "=" in x).get("JAVA_RUNTIME_VERSION", "").strip('"') if f.exists() else ""
+
+
+def has_jdk(v):                                         # 有的版本号后面带 -LTS，所以只比开头
+    return java_version(JAVA[v]).startswith(PLAN["jdk"][v]["version"])
+
+
+def jdk():
+    for v, spec in PLAN["jdk"].items():
+        if not has_jdk(v):
+            unpack(fetch(spec["url"], "sha256", spec["sha256"]), JDK / v)
+        print("JDK %s：%s，在 %s" % (v, java_version(JAVA[v]), (JDK / v).relative_to(ROOT)))
+    props = LOCAL / "gradle/gradle.properties"            # Gradle 只用这两个 JDK：不去找全局装的，也不自己下载
+    props.parent.mkdir(parents=True, exist_ok=True)
+    mine = {"org.gradle.java.installations.paths": ",".join(str(JAVA[v]) for v in sorted(JAVA)),
+            "org.gradle.java.installations.auto-detect": "false", "org.gradle.java.installations.auto-download": "false"}
+    keep = [x for x in (props.read_text(encoding="utf-8").splitlines() if props.exists() else []) if x.split("=")[0].strip() not in mine]
+    props.write_text("\n".join(keep + ["%s=%s" % kv for kv in mine.items()]) + "\n", encoding="utf-8")
+
+
+def sdkmanager(*a, **kw):
+    return subprocess.run([str(SDKMANAGER), "--sdk_root=%s" % SDK, *a], env=ours(), text=True, **kw)
+
+
+def installed():
+    return {p for p in PLAN["android_sdk"]["packages"] if (SDK / p.replace(";", "/") / "package.xml").exists()}
+
+
+def sdk(accept):
+    if not accept:
+        die("装 Android SDK 要接受 Google 的许可协议（%s）。作者同意以后，加上 --accept-licenses 再运行。" % "、".join(PLAN["android_sdk"]["licenses"]))
+    if not JAVA["25"].exists():
+        die("先装 JDK：python3 tools/setup_local.py jdk")
+    tools = PLAN["android_sdk"]["cmdline_tools"]
+    if not SDKMANAGER.exists():
+        unpack(fetch(tools["url"], "sha1", tools["sha1"]), SDK / "cmdline-tools/latest")
+    sdkmanager("--licenses", input="y\n" * 40, capture_output=True)
+    need = [p for p in PLAN["android_sdk"]["packages"] if p not in installed()]
+    if need:
+        print("安装 %s" % "、".join(need), flush=True)
+        if sdkmanager(*need, input="y\n" * 40, stdout=subprocess.DEVNULL).returncode:
+            die("sdkmanager 没装成。")
+    check()
+
+
+def check():
+    ok = True
+    for v, spec in PLAN["jdk"].items():
+        ok &= has_jdk(v)
+        print("%s  JDK %s（%s）%s" % ("有" if has_jdk(v) else "缺", v, spec["用途"], "" if has_jdk(v) else "，要的是 %s" % spec["version"]))
+    print("%s  Android SDK 的命令行工具" % ("有" if SDKMANAGER.exists() else "缺"))
+    ok &= SDKMANAGER.exists()
+    have = installed()
+    for p, why in PLAN["android_sdk"]["packages"].items():
+        ok &= p in have
+        print("%s  %s（%s）" % ("有" if p in have else "缺", p, why))
+    print("都在 %s 里。" % LOCAL.relative_to(ROOT) if ok else "缺的用 python3 tools/setup_local.py all --accept-licenses 装（许可协议要作者先同意）。")
+    return ok
+
+
+if __name__ == "__main__":
+    c, accept = (sys.argv[1] if len(sys.argv) > 1 else ""), "--accept-licenses" in sys.argv
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        die("这个脚本只支持 Apple 芯片的 Mac。别的机器照 tools/toolchain.json 自己装。")
+    if c == "check":
+        sys.exit(0 if check() else 1)
+    elif c == "jdk":
+        jdk()
+    elif c == "sdk":
+        sdk(accept)
+    elif c == "all":
+        jdk()
+        sdk(accept)
+    else:
+        sys.exit(__doc__)

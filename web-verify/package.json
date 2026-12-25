@@ -1,0 +1,8 @@
+{
+  "name": "web-verify",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "@contentauth/c2pa-web": "0.17.5", "@noble/hashes": "2.5.1", "@noble/post-quantum": "0.8.1" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

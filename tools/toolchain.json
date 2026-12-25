@@ -1,0 +1,36 @@
+{
+  "说明": "这个项目自己的工具，全部装在仓库里的 .local/，由 tools/setup_local.py 照这张表下载、核对、解开。不用全局的 JDK、Android SDK 和模拟器。要升级就改这里的版本、地址和校验值，再运行 setup_local.py。只支持 Apple 芯片的 Mac。",
+  "jdk": {
+    "25": {
+      "用途": "运行 Gradle",
+      "version": "25.0.5.1+2",
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz",
+      "sha256": "248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b",
+      "装到": ".local/jdk/25"
+    },
+    "17": {
+      "用途": "编译，和上游一样",
+      "version": "17.0.21.1+2",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz",
+      "sha256": "2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109",
+      "装到": ".local/jdk/17"
+    }
+  },
+  "android_sdk": {
+    "装到": ".local/android-sdk",
+    "cmdline_tools": {
+      "用途": "sdkmanager 和 avdmanager，用来装下面的包、建模拟器",
+      "version": "24.0",
+      "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-17093898_latest.zip",
+      "sha1": "5b48dd166df0f8c1fd468a2420f1b763df069a9c"
+    },
+    "packages": {
+      "platform-tools": "adb。只连本项目自己的模拟器（端口 15640），不看 USB",
+      "emulator": "模拟器程序",
+      "system-images;android-37.0;google_apis;arm64-v8a": "模拟器的系统镜像，Android 17"
+    },
+    "按需": "编译时缺的 platforms、build-tools、ndk、cmake，Gradle 会自己装进 .local/android-sdk；要固定版本就加进 packages。",
+    "licenses": ["android-sdk-license", "android-sdk-preview-license"],
+    "许可说明": "装 Android SDK 要接受 Google 的许可协议。只有作者同意以后，才能带 --accept-licenses 运行。"
+  }
+}

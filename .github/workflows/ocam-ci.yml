@@ -1,0 +1,149 @@
+# PR 的全套测试。全部通过才能合并；合并以后 ocam-release.yml 自动发布。
+# 用到的动作都锁死在一个提交上，升级时要改成新的提交号。
+name: 检查
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: 凭证、邮箱、上游的文件、版本号
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      code: ${{ steps.what.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: 上游的版本标签
+        run: git remote add upstream https://github.com/GrapheneOS/Camera.git && git fetch --quiet --tags upstream && git remote set-head upstream -a
+      - name: 有没有动到代码
+        id: what
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --name-only "$BASE" HEAD | grep -qvE '^(docs/|design/)|\.md$'; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+      - name: 邮箱、不该公开的文件、凭证
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/gate.py range "$BASE..$HEAD"
+      - name: 再用 gitleaks 查一遍
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts="$BASE..$HEAD --not --tags=[0-9]*"
+      - name: 上游的文件一行没动
+        run: uv run tools/upstream.py hooks
+      - name: 改了 App 就要升版本号、写更新记录
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: if [ -f app/src/ocam/version.properties ]; then python3 tools/release.py check "$BASE"; fi
+      - name: 红线脚本和参考代码
+        run: uv run tools/test_tools.py && uv run tools/test_ref.py
+
+  fast:
+    name: 编译、单元测试、随机测试、lint
+    needs: scan
+    if: needs.scan.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+      - name: 下载模型，核对 SHA-256
+        run: if [ -f tools/models.py ]; then python3 tools/models.py fetch; fi
+      - run: ./gradlew --no-daemon testOcamDebugUnitTest lintOcamRelease assembleOcamRelease
+
+  web:
+    name: 验证网页
+    needs: scan
+    if: needs.scan.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm --prefix web-verify ci --no-audit --no-fund && npm --prefix web-verify run build
+      - run: npm --prefix web-verify test --if-present
+
+  emulator:
+    name: 模拟器 ${{ matrix.shard }}/4（API ${{ matrix.api }}）
+    needs: scan
+    if: needs.scan.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 37]
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+      - name: 下载模型，核对 SHA-256
+        run: if [ -f tools/models.py ]; then python3 tools/models.py fetch; fi
+      - name: 打开硬件加速
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          disk-size: 8G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: ./gradlew --no-daemon connectedOcamDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=4 -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 测试报告-${{ matrix.api }}-${{ matrix.shard }}
+          path: app/build/reports/androidTests
+          retention-days: 7
+
+  ok:
+    name: 全部通过
+    if: always()
+    needs: [scan, fast, web, emulator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1;; esac
