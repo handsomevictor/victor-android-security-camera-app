@@ -34,7 +34,9 @@
 4. `TODO.md` 里的：开谷歌开发者账号；生成发布密钥并存三份；登记这个 App。
 5. 拷 30 张手机照片到 `testdata/phone/`。没给之前先用公开照片。
 6. 决定下面“护栏的漏洞”要不要修（护栏的文件要作者同意才能改）。
-7. `origin/main` 上最早的那个提交用的不是 noreply 邮箱，已经公开。要不要改写历史由作者定。
+7. `origin/main` 上最早的那个提交用的不是 noreply 邮箱。作者同意改写历史，本地已经改好：`main` 和 `ocam-base` 都换成了 noreply 的新提交，内容没变。GitHub 上还是旧的：强推被护栏拦下，要作者自己运行 `git push --force-with-lease origin main`。推完以后旧提交凭编号还能打开，要彻底清掉得找 GitHub 客服。
+8. 作者在 GitHub 的 Settings → Emails 里打开“Keep my email addresses private”。不打开的话，在 GitHub 上合并 PR 时又会带上真邮箱。
+9. 定显示名：作者觉得 `Original` 不好听。改名只动 `app/build.gradle.kts` 末尾的 `ocam_name` 和文档，包名和文件格式不受影响。
 
 ## 验收时发现、留给作者决定的：护栏的漏洞
 
