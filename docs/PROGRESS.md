@@ -4,7 +4,9 @@
 
 ## 现在在哪
 
-**第 0 步“准备”：本地的部分做完了。作者说可以继续，`ocam-base` 已推送；PR 要等 GitHub 上的 `main` 换好才能开。**（2026-12-25）
+**第 1 步“在 Mac 上试隐形水印”：表全部达标（F3-1、F3-3）。停在 F3-4：等作者看 5 组对比图，回“通过”。**（2026-12-25）
+
+第 0 步还差的：PR 要等 GitHub 上的 `main` 换好才能开，F26-2 和 `github_setup.py` 跟在后面。
 
 分支 `ocam-base`。
 
@@ -26,14 +28,32 @@
 
 过关条件里还差：F26-2（要推送以后才能测）。
 
+## 第 1 步做了什么
+
+| 条目 | 状态 |
+|---|---|
+| 1 导出模型 | 做完。两个 ONNX，各有单精度和半精度，在 `.local/models/`。`tools/wm_export.py` |
+| 2 30 张照片 | 用的是公开的手机原图，清单在 `tools/wm_photos.json`。**作者的照片到了要再跑一遍** |
+| 3 微信、Instagram 两行 | **没做，等作者的样本** |
+| 4 定强度、跑表 | 做完。强度 0.175，写进了 `tools/ocam_ref.py`。8 行全部 30 / 30，最差一张 45.1 dB。`tools/wm_eval.py` |
+| F3-4 对比图 | 5 组在 `.local/wm/compare/`，**等作者看** |
+| 模型传到发布页 | 作者回“通过”以后做，要他同意（改 GitHub 账号上的东西）。`tools/models.py` 已写好并测过；`tools/models.json` 等文件传上去以后再加，没有它时 `fetch` 什么都不做 |
+
+和计划不一样的两处，都要告诉作者：
+
+- **强度没有取“平均 48 dB”。** 那样最差的一张只有 43 dB，过不了“不低于 45 dB”。取的是最差一张刚过 45 dB 的强度，平均 49.3 dB。画质比计划好，抗压缩也全部达标，强度再降三成表还过。
+- **ONNX 和 PyTorch 的误差是和双精度比的。** 原因见 `docs/LESSONS.md` 第 23 条。
+
 ## 等作者的
 
+0. **看对比图。** 打开 `.local/wm/compare/` 里的 5 张 `-对比.png`（上排原图，下排有水印），也可以把 `-原图.jpg` 和 `-有水印.jpg` 来回切着看。看不出差别就回“通过”。
 1. **把 GitHub 上的 `main` 换成 noreply 邮箱的那个提交。** 本地已经改好，内容没变。CC 不能强推，提交检查也不让直接推 `main`，所以要作者自己运行，只这一次带 `--no-verify`：`git push --no-verify --force-with-lease origin main`。推完以后旧提交凭编号还能打开；作者说清不掉也没关系，不找客服。
 2. `main` 换好以后 CC 开草稿 PR、测 F26-2。PR 在 GitHub 上跑完一次以后，同意运行 `python3 tools/github_setup.py`（改仓库设置，每次都要同意）。
 3. 在 GitHub 的 Settings → Emails 里打开“Keep my email addresses private”。不打开的话，在 GitHub 上合并 PR 时又会带上真邮箱。
 4. **定显示名。** 作者觉得 `Original` 不好听，`Veracam` 也不要（vera 没什么人认识），倾向 `Sealed Cam`。查过：商店和网上没搜到叫 Sealed Cam、Sealed Camera 的 App（没查商标）。作者说“就叫 Sealed Cam”再改：`app/build.gradle.kts` 末尾的 `ocam_name`、`PLAN.md`、`design/`、验证网页、保存照片的文件夹名 `Pictures/Original/`。包名和文件格式不用动。
 5. `TODO.md` 里的：开谷歌开发者账号；生成发布密钥并存三份；登记这个 App。
-6. 拷 30 张手机照片到 `testdata/phone/`。没给之前先用公开照片。
+6. 拷 30 张手机照片到 `testdata/phone/`，拍什么见 `PLAN.md` 1.3；微信和 Instagram 转发过的样本文件名以 `wechat-`、`ins-` 开头。第 1 步已经先用公开照片做了，照片到了再跑一遍。
+7. 回“通过”以后：同意把两个半精度的模型文件（87.7 MB 和 66.9 MB）传到这个仓库的发布页，标签 `ocam-models-1`，勾预发布。
 
 ## 作者已经定了的（2026-12-25）
 
@@ -73,8 +93,14 @@
 | 试用版安装包 | 3.6 MB（只有 arm64，优化过） |
 | 验证网页 | 12.5 MB，一个文件 |
 | 本地全套测试 | 约 11 分钟，其中模拟器 10 分钟 |
-| `.local/` 占用 | Android SDK 约 7 GB，JDK 0.6 GB，uv 缓存约 1.7 GB |
+| `.local/` 占用 | Android SDK 约 7 GB，JDK 0.6 GB，uv 缓存约 1.7 GB；第 1 步又加了：模型 1.6 GB，照片、候选和中间结果 0.6 GB |
+| 水印强度 | 0.175：30 张平均 49.3 dB，最差 45.1 dB |
+| 模型（半精度） | 写入 87.7 MB，读取 66.9 MB |
+| 还原用的补丁 | 平均 0.25 MB，最大 0.73 MB |
+| Mac 上（4 线程） | 写 16 块约 15 秒（电脑很忙时量的），读一次约 1.3 秒；整张表约 8 分钟 |
 
 ## 下一步
 
-`main` 换好以后：开草稿 PR，测 F26-2，作者同意后运行 `github_setup.py`。然后做第 1 步。
+作者回“通过”以后：经他同意，把两个模型文件传到发布页 `ocam-models-1`，加 `tools/models.json`。然后做第 2 步“核心处理”。
+
+`main` 换好以后：开草稿 PR，测 F26-2，作者同意后运行 `github_setup.py`。

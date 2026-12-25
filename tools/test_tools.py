@@ -477,10 +477,62 @@ def on_phone():
             setattr(phone, k, v)
 
 
+def models_fetch():                                     # tools/models.py：内容和清单差一个字节都不能留下来
+    import json
+    import models
+
+    @settings(max_examples=60, deadline=None)
+    @given(st.binary(min_size=1, max_size=4000), st.sampled_from(["same", "flip", "short", "long", "missing"]), st.sampled_from(["none", "good", "stale", "twin"]), st.data())
+    def one(body, served, before, data):
+        with tempfile.TemporaryDirectory(dir=ROOT / ".local") as t:
+            t = Path(t)
+            wrong = {"same": body, "missing": None, "short": body[:-1], "long": body + b"x",
+                     "flip": (lambda i: body[:i] + bytes([body[i] ^ 1 << data.draw(st.integers(0, 7))]) + body[i + 1:])(data.draw(st.integers(0, len(body) - 1)))}[served]
+            if wrong is not None:
+                (t / "src.bin").write_bytes(wrong)
+            (t / "list.json").write_text(json.dumps({"models": [{"file": "m.onnx", "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(), "url": (t / "src.bin").as_uri()}]}))
+            out = t / "out"
+            out.mkdir()
+            if before != "none":
+                old = {"good": body, "stale": b"old" + body, "twin": bytes([body[0] ^ 255]) + body[1:]}[before]     # twin：大小一样，内容不同
+                (out / "m.onnx").write_bytes(old)
+            ok = True
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    models.run("fetch", t / "list.json", out)
+                except (SystemExit, OSError):
+                    ok = False
+            assert ok == (before == "good" or served == "same"), (served, before, ok)      # 已经有对的就不用下载；否则只有源头完全一样才算成功
+            if ok:
+                assert (out / "m.onnx").read_bytes() == body
+            assert not (out / "m.onnx.part").exists()
+            if (out / "m.onnx").exists() and (out / "m.onnx").read_bytes() != body:        # 失败以后留下的只能是原来那个旧文件，而且 check 要认得出它不对
+                assert before in ("stale", "twin") and (out / "m.onnx").read_bytes() == old
+                with contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        models.run("check", t / "list.json", out)
+                        raise AssertionError("check 没认出坏文件")
+                    except SystemExit as e:
+                        assert e.code
+    one()
+    with tempfile.TemporaryDirectory(dir=ROOT / ".local") as t:
+        t = Path(t)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert models.run("fetch", t / "no.json", t / "out") == 0 and not (t / "out").exists()          # 没有清单：什么都不做
+        for name in ("../m.onnx", "a/b.onnx", ".hidden", "", "/tmp/x"):                                    # 文件名想跑到外面去
+            (t / "list.json").write_text(json.dumps({"models": [{"file": name, "bytes": 1, "sha256": hashlib.sha256(b"x").hexdigest(), "url": (t / "x").as_uri()}]}))
+            try:
+                models.run("fetch", t / "list.json", t / "out")
+                raise AssertionError("放过了文件名 %r" % name)
+            except SystemExit as e:
+                assert e.code
+        assert not (t / "out").exists() and not (t / "m.onnx").exists()
+
+
 if __name__ == "__main__":
     bad = 0
     for name, f in (("护栏：该拦的拦，平常的放行", table), ("护栏：换着花样包起来，照样拦得住", still_blocked), ("护栏：平常的命令连在一起，不误伤", still_fine), ("护栏：再乱的命令也不会让它出错", never_crashes),
-                    ("提交：凭证、邮箱、不该公开的文件", commits), ("推送：没测过不给推，历史里的也查", pushes), ("手机：没许可一条命令都不发，只动试用版", on_phone)):
+                    ("提交：凭证、邮箱、不该公开的文件", commits), ("推送：没测过不给推，历史里的也查", pushes), ("手机：没许可一条命令都不发，只动试用版", on_phone), ("模型：和清单差一点就不留下，文件名跑不出去", models_fetch)):
         t = time.time()
         try:
             f()

@@ -104,7 +104,8 @@ def jnd(y):                                             # 和 videoseal/modules/
     la = cv2.filter2D(y, -1, K / 32); la = np.where(la <= 127, 17 * (1 - np.sqrt(np.maximum(la, 0) / 127 + 1e-5)), 3 / 128 * (la - 127) + 3)
     cm = cv2.magnitude(cv2.Sobel(y, cv2.CV_32F, 1, 0), cv2.Sobel(y, cv2.CV_32F, 0, 1)); cm = .117 * 16 * cm ** 2.4 / (cm ** 2 + 676)
     return np.maximum(la + cm - .3 * np.minimum(la, cm), 0).astype(np.float32)
-def residual(Y, code, P, embed, strength=.15, sigma=13, taper=10):  # strength 要按“平均亮度 PSNR 48 dB”反推，.15 只是起点
+STRENGTH = .175      # 第 1 步在 30 张手机原图上定的（tools/wm_eval.py）：平均亮度 PSNR 49.3 dB，最差一张 45.1 dB。再大，最差的一张就低于 45 dB
+def residual(Y, code, P, embed, strength=STRENGTH, sigma=13, taper=10):
     ramp = np.ones(256, np.float32); ramp[:taper] = .5 - .5 * np.cos(np.pi * (np.arange(taper) + .5) / taper); ramp[-taper:] = ramp[:taper][::-1]
     out = np.zeros(Y.shape, np.float32)
     for c, a, b in cells(*Y.shape):
@@ -252,7 +253,7 @@ def fingerprint(root_der, pq_pub): return sha(b"ocam/id/1" + sha(root_der) + (sh
 
 # ---------- 8. 整条链路 ----------
 def load(jpg, tmp): open(tmp, "wb").write(jpg); return jpeglib.read_dct(tmp)
-def protect(jpg, k, ct, fields, embed, tmp, strength=.15):              # ct 来自 pack_mark；返回还没签名的成品
+def protect(jpg, k, ct, fields, embed, tmp, strength=STRENGTH):              # ct 来自 pack_mark；返回还没签名的成品
     o, icc = meta(jpg); im = load(jpg, tmp); C0 = im.Y.astype(np.int32); Q = im.qt[im.quant_tbl_no[0]].astype(np.int32)
     original = write_jpg(im, o, icc, tmp)                               # “标准原图”，哈希写进锁盒
     E, step = coeff_delta(sensor(residual(upright(luma(jpg), o), ecc_encode(ct), pads(k), embed, strength), o), C0, Q)
@@ -265,7 +266,7 @@ def restore(final, k, tmp):                                             # 还原
     out = write_jpg(im, *meta(final), tmp); return out, box, sha(out).hex() == json.loads(box["origin"][1])["sha256"]
 
 # ---------- 自检 ----------
-def selftest(path, embed, strength=.15, tmp="/tmp/ocam_ref.jpg"):
+def selftest(path, embed, strength=STRENGTH, tmp="/tmp/ocam_ref.jpg"):
     rk = FAKE_TEST_RECOVERY_KEY; k = derive(rk); P = pads(k); text = key_to_text(rk)   # 假的，只用于自检
     assert text_to_key(text.lower()) == rk and text_to_key(text[:-1] + ("0" if text[-1] != "0" else "1")) is None
     ct = pack_mark(k, EPOCH + 30_000_000, 48.8566, 2.3522, 1, 12345); code = ecc_encode(ct)
