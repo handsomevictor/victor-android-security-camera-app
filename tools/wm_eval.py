@@ -4,9 +4,10 @@
 # ///
 """第 1 步：在 Mac 上用真的 Pixel Seal 试隐形水印（F3-1、F3-3）。写入和读取都走 tools/ocam_ref.py，它是标准。
 
-  uv run tools/wm_eval.py calibrate [--jnd full|small]     定强度：让全部照片的平均亮度 PSNR 等于 48 dB
-  uv run tools/wm_eval.py run --strength 数 [--jnd …]       跑 PLAN.md 第 1 步的那张表，结果写到 .local/wm/results/
-  uv run tools/wm_eval.py compare --strength 数 --pick 3,8,…  给作者看的对比图（F3-4），放在 .local/wm/compare/
+  uv run tools/wm_eval.py calibrate [--jnd full|small]     看强度和画质的关系：每张照片在一串强度下的亮度 PSNR（按系数估的，比解码后量的高一点）
+  uv run tools/wm_eval.py run [--strength 数] [--jnd …]     跑 PLAN.md 第 1 步的那张表，结果写到 .local/wm/results/。强度默认取 ocam_ref.STRENGTH
+  uv run tools/wm_eval.py compare --pick 3,8,…             给作者看的对比图（F3-4），放在 .local/wm/compare/
+  uv run tools/wm_eval.py blockwise [--limit 6]            已知的局限：照着我们的分块，每块用公开的 Pixel Seal 再盖一次
   选项：--photos 文件夹（默认 .local/wm/photos）  --limit 张数  --sigma 数  --taper 数  --tag 名字
 
 先运行 tools/wm_export.py 导出模型。只用 CPU，4 线程。照片和结果都不进 Git。
@@ -44,9 +45,10 @@ class Nets:
         o.intra_op_num_threads = 4
         self.e, self.x = (ort.InferenceSession(str(MODELS / ("pixelseal-%s.fp16.onnx" % n)), o, providers=["CPUExecutionProvider"]) for n in ("embed", "extract"))
         self.seconds = {"embed": 0., "extract": 0.}
+        self.cache = WM / "cache" / hashlib.sha256((MODELS / "pixelseal-embed.fp16.onnx").read_bytes()).hexdigest()[:16]     # 换了模型文件，旧的缓存就不会再被用到
 
     def embed(self, y, bits):                           # 同一块、同一串位只算一次，结果留在 .local/wm/cache/：调强度、调接缝、出对比图时不用重算网络
-        f = WM / "cache" / (hashlib.sha1(np.ascontiguousarray(y, np.float32).tobytes() + bytes(bits)).hexdigest() + ".npy")
+        f = self.cache / (hashlib.sha1(np.ascontiguousarray(y, np.float32).tobytes() + bytes(bits)).hexdigest() + ".npy")
         if f.exists():
             return np.load(f)
         t = time.time()
@@ -113,6 +115,38 @@ def overlay(rgb, nets, rng):                            # 别人用公开的 Pix
     d = nets.e.run(None, {"y": (R.shrink(y) / 255)[None, None].astype(np.float32), "msg": rng.integers(0, 2, (1, 256)).astype(np.float32)})[0][0, 0]
     d = cv2.resize(d, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR) * R.jnd(y) * .2
     return np.clip(rgb.astype(np.float32) + d[..., None], 0, 255).round().astype(np.uint8)
+
+
+def overlay_blocks(rgb, nets, rng, flip):               # 知道我们怎么分块的人：16 块各用公开的 Pixel Seal 盖一次。flip：先读出这一块现在的位，再写相反的
+    y = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    d = np.zeros(y.shape, np.float32)
+    for _, a, b in R.cells(*y.shape):
+        bits = nets.extract(np.stack([R.shrink(rgb[a, b, c]) for c in range(3)]) / 255) <= 0 if flip else rng.integers(0, 2, 256)
+        q = nets.e.run(None, {"y": (R.shrink(y[a, b]) / 255)[None, None].astype(np.float32), "msg": np.asarray(bits, np.float32)[None]})[0][0, 0]
+        d[a, b] = cv2.resize(q, (b.stop - b.start, a.stop - a.start), interpolation=cv2.INTER_LINEAR)
+    return np.clip(rgb.astype(np.float32) + (d * R.jnd(y) * .2)[..., None], 0, 255).round().astype(np.uint8)
+
+
+def blockwise(a):                                       # 已知的局限，不算进过关条件：分块的办法是公开的，照着分块再盖一次，水印就读不出来了
+    k, _, P, nets = setup(a)
+    files, rows = photos(a)[:a.limit or 6], []
+    for i, f in enumerate(files, 1):
+        jpg = f.read_bytes()
+        code = code_for(k, i)[1]
+        original, marked, _ = mark(jpg, base_residual(jpg, code, P, nets, a), a.strength)
+        full, rng, row = rgb_of(marked), np.random.default_rng(i), {"file": f.name}
+        for name, flip in (("每块写随机的位", False), ("每块写相反的位", True)):
+            img = save_jpeg(overlay_blocks(full, nets, rng, flip), 95)
+            m = R.read_mark(img, k, nets.extract)
+            v = R.vote([nets.extract(np.stack([R.shrink(img[y, x, c]) for c in range(3)]) / 255) for _, y, x in R.cells(*img.shape[:2])], P)
+            g = cv2.cvtColor(full, cv2.COLOR_RGB2GRAY).astype(np.float64) - cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+            row[name] = {"read": bool(m) and m["no"] == i, "compare": R.same_photo(img, full, code, k, nets.extract) is True, "raw_errors": int(((v > 0) != code.astype(bool)).sum()), "psnr": float(10 * np.log10(65025 / np.mean(g ** 2)))}
+        rows.append(row)
+        print("%2d %-26s %s" % (i, f.name[:26], "；".join("%s：直接读%s，和原图比%s，纠错前错 %d 位，这一层 %.1f dB" % (n, "✓" if r["read"] else "✗", "✓" if r["compare"] else "✗", r["raw_errors"], r["psnr"]) for n, r in row.items() if n != "file")), flush=True)
+    for n in ("每块写随机的位", "每块写相反的位"):
+        print("%s：%d 张里直接读成功 %d，和原图比成功 %d" % (n, len(rows), sum(r[n]["read"] for r in rows), sum(r[n]["compare"] for r in rows)))
+    (WM / "results").mkdir(parents=True, exist_ok=True)
+    (WM / "results" / ("blockwise-%s.json" % a.tag)).write_text(json.dumps(rows, ensure_ascii=False, indent=1))
 
 
 def attack(rgb, how, nets, rng):
@@ -253,7 +287,7 @@ def compare(a):                                         # F3-4：每张照片出
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(usage=__doc__)
-    ap.add_argument("cmd", choices=["calibrate", "run", "compare"])
+    ap.add_argument("cmd", choices=["calibrate", "run", "compare", "blockwise"])
     ap.add_argument("--pick", default="1,2,3,4,5")
     ap.add_argument("--photos", default=str(WM / "photos"))
     ap.add_argument("--limit", type=int, default=0)
@@ -263,4 +297,4 @@ if __name__ == "__main__":
     ap.add_argument("--taper", type=int, default=10)
     ap.add_argument("--tag", default="default")
     a = ap.parse_args()
-    {"calibrate": calibrate, "run": run, "compare": compare}[a.cmd](a)
+    {"calibrate": calibrate, "run": run, "compare": compare, "blockwise": blockwise}[a.cmd](a)
