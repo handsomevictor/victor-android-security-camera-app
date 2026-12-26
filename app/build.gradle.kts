@@ -153,6 +153,7 @@ dependencies {
     // 我们用的库都写在这里，不动 gradle/libs.versions.toml。加了库要重新生成 gradle/verification-metadata.xml。
     "ocamImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")       // 跑 Pixel Seal 的两个网络
     "ocamImplementation"("org.tukaani:xz:1.13")                                         // 补丁的压缩
+    "ocamImplementation"("org.opencv:opencv:5.1.0")                                     // 裁剪定位（A6）：SIFT 和 MAGSAC++。和参考代码用的 opencv-python 是同一个版本
     "testOcamImplementation"("junit:junit:4.13.2")
     "testOcamImplementation"("io.kotest:kotest-property:6.3.0")                         // 随机测试
     "testOcamImplementation"("com.microsoft.onnxruntime:onnxruntime:1.32.0")            // 电脑上的 ONNX Runtime，和手机上的同一个版本
@@ -203,6 +204,7 @@ abstract class OcamTestAssets : DefaultTask() {
 }
 val ocamTestAssets = tasks.register<OcamTestAssets>("ocamTestAssets") {
     files.from(rootProject.fileTree("testdata/golden"), rootProject.file("tools/vectors.json"))
+    files.from(rootProject.fileTree(".local/models") { include("wycheproof-*.json") })          // 公开的加密攻击样本，python3 tools/models.py fetch 下载的
 }
 androidComponents {
     onVariants {

@@ -91,12 +91,17 @@ object Lockbox {
     /** 一张照片自己的密钥：由主密钥和这张照片的盐推出来。 */
     internal fun photoKey(k: Keys, salt: ByteArray, info: String): ByteArray = hkdf(k.boxMaster, salt, info.toByteArray(), 32)
 
-    internal fun gcm(mode: Int, key: ByteArray, salt: ByteArray, data: ByteArray): ByteArray =
-        Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, ByteArray(12)))
-            updateAAD(AAD + salt)
+    internal fun gcm(mode: Int, key: ByteArray, salt: ByteArray, data: ByteArray): ByteArray = aesGcm(mode, key, ByteArray(12), AAD + salt, data)
+
+    /** AES-256-GCM，12 字节的 nonce，16 字节的标签。单独拿出来，是为了用 Wycheproof 的攻击样本直接测这一段。 */
+    internal fun aesGcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray, data: ByteArray): ByteArray {
+        require(key.size == 32 && nonce.size == 12) { "密钥要 32 字节，nonce 要 12 字节" }
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+            updateAAD(aad)
             doFinal(data)
         }
+    }
 
     private fun utf8(s: String): ByteArray = try {                      // 不成对的代理字符会被悄悄换成问号，所以先查
         Charsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT).encode(java.nio.CharBuffer.wrap(s)).let { b -> ByteArray(b.remaining()).also(b::get) }

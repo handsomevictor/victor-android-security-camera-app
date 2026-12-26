@@ -147,6 +147,26 @@ def check(folder):                                      # 手机端写的成品�
                 line += "；水印读得出；系数改动 %.3f%% 相同" % (same_share * 100)
             print(line)
     print("参考代码能读手机端写的 %d 张" % len(files))
+    crops = pathlib.Path(folder) / "locate.json"
+    if crops.exists():                                  # 裁剪定位（A6）：手机端认出来的，参考代码也要认出来，位置也要一样
+        import cv2
+        d = json.loads(crops.read_text(encoding="utf-8"))
+        rgb = lambda name: np.asarray(Image.open(pathlib.Path(folder) / name).convert("RGB"))
+        gray = lambda a: cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+        full, code = rgb(d["full"]), R.ecc_encode(bytes.fromhex(doc["encrypted"]))
+        far = 0.
+        for c in d["crops"]:
+            q = rgb(c["file"])
+            assert R.same_photo(q, full, code, K, extract) is True, c["file"] + "：参考代码没认出来"
+            H = R.locate(gray(q), gray(full))
+            pts = np.array([[0, 0, 1], [q.shape[1], 0, 1], [0, q.shape[0], 1], [q.shape[1], q.shape[0], 1], [q.shape[1] / 2, q.shape[0] / 2, 1]], float).T
+            mine, theirs = H @ pts, np.array(c["h"], float).reshape(3, 3) @ pts
+            far = max(far, float(np.abs(mine[:2] / mine[2] - theirs[:2] / theirs[2]).max()))
+        cell = full.shape[1] / 4
+        assert far < .002 * cell, "裁剪定位：手机端和参考代码找到的位置差了 %.2f 个点" % far
+        assert R.same_photo(rgb(d["unmarked"]), full, code, K, extract) is False, "没有水印的图被认成了同一张"
+        assert R.same_photo(rgb(d["other"]), full, code, K, extract) is not True, "别的照片被认成了同一张"
+        print("裁剪定位：%d 张裁剪图，参考代码都认得出；两边找到的位置最多差 %.2f 个点（一块宽 %d）；没有水印的、别的照片都没认错" % (len(d["crops"]), far, cell))
 
 
 if __name__ == "__main__":

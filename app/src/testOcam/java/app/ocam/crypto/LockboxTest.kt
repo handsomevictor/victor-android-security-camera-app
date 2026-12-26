@@ -82,6 +82,13 @@ class LockboxTest {
         }
     }
 
+    @Test fun `锁盒后面多出字节、少了字节，报的是“格式不对”，不是“密钥不对”`() {
+        val blob = Lockbox.seal(k, mapOf("name" to "\"测试\""), ByteArray(500) { it.toByte() }).blob
+        for (bad in listOf(blob + byteArrayOf(0), blob + ByteArray(1024), blob.copyOf(blob.size - 1), blob.copyOf(27), ByteArray(0))) {
+            try { Lockbox.unseal(k, bad); throw AssertionError("长度不对的锁盒也打开了") } catch (e: BadLockbox) { assertTrue(e.message!!.contains("格式")) }
+        }
+    }
+
     @Test fun `换一把密钥打不开`() = prop {
         checkAll(100, raw16, Fixtures.fields, bytes(100)) { other, fields, patch ->
             if (!other.contentEquals(Fixtures.FAKE_TEST_RECOVERY_KEY)) {
