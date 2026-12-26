@@ -12,7 +12,6 @@
 
 extern "C" {
 #include <jpeglib.h>
-#include <jerror.h>
 }
 
 namespace ocam {
@@ -203,10 +202,10 @@ struct Sink {
     std::vector<uint8_t> out;
 };
 
-void sink_fail(j_compress_ptr c) {
-    c->err->msg_code = JERR_OUT_OF_MEMORY;
-    c->err->msg_parm.i[0] = 0;
-    c->err->error_exit(reinterpret_cast<j_common_ptr>(c));     // 跳回 guarded，不会回来
+void sink_fail(j_compress_ptr c, const char* why) {
+    Err* e = reinterpret_cast<Err*>(c->err);
+    snprintf(e->msg, sizeof e->msg, "%s", why);
+    longjmp(e->jump, 1);                                       // 跳回 guarded，不会回来
 }
 
 bool sink_resize(Sink* s, size_t n) {                // C++ 的异常不能穿过 libjpeg 的 C 代码，在这里接住
@@ -215,17 +214,18 @@ bool sink_resize(Sink* s, size_t n) {                // C++ 的异常不能穿�
 
 void sink_init(j_compress_ptr c) {
     Sink* s = reinterpret_cast<Sink*>(c->dest);
-    if (!sink_resize(s, 1 << 16)) sink_fail(c);
+    if (!sink_resize(s, 1 << 16)) sink_fail(c, "内存不够");
     s->pub.next_output_byte = s->out.data();
     s->pub.free_in_buffer = s->out.size();
 }
 
-boolean sink_more(j_compress_ptr c) {                // 库在缓冲区写满时调用：整块都算写了，再翻一倍
+boolean sink_more(j_compress_ptr c) {                // 库在缓冲区写满时调用：整块都算写了，再翻一倍，最多到 kMaxJpegBytes
     Sink* s = reinterpret_cast<Sink*>(c->dest);
     const size_t old = s->out.size();
-    if (old > kMaxJpegBytes || !sink_resize(s, old * 2)) sink_fail(c);
+    if (old >= kMaxJpegBytes) sink_fail(c, "写出来的 JPEG 太大");
+    if (!sink_resize(s, std::min(old * 2, kMaxJpegBytes))) sink_fail(c, "内存不够");
     s->pub.next_output_byte = s->out.data() + old;
-    s->pub.free_in_buffer = old;
+    s->pub.free_in_buffer = s->out.size() - old;
     return TRUE;
 }
 

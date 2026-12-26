@@ -1,6 +1,7 @@
 package app.ocam.ui
 
 import app.ocam.mark.Embedder
+import app.ocam.mark.Extractor
 import app.ocam.Fixtures
 import app.ocam.TestPhotos
 import org.json.JSONArray
@@ -97,6 +98,15 @@ class SelfTestTest {
         test = SelfTest(counting, Fixtures.model.extractor, probe, sample)
         try { test.run(1, 0); throw AssertionError("应该停下") } catch (e: SelfTest.Cancelled) { /* 对 */ }
         assertEquals(3, blocks)                                         // 一张有 16 块
+    }
+
+    @Test fun `读水印读到一半点了停下，下一块也不再过网络`() {
+        lateinit var test: SelfTest
+        var blocks = 0
+        val counting = Extractor { rgb -> blocks++; if (blocks == 3) test.cancel(); Fixtures.model.extractor.extract(rgb) }
+        test = SelfTest(Fixtures.model.embedder, counting, probe, sample)
+        try { test.run(1, 0); throw AssertionError("应该停下") } catch (e: SelfTest.Cancelled) { /* 对 */ }
+        assertEquals(3, blocks)                                         // 读也是 16 块
     }
 
     @Test fun `设备信息里多带一项，直接拒绝`() {

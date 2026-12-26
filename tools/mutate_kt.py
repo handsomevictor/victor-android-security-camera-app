@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """测试自己也要考：把手机端的 Kotlin 和 C++ 故意改坏，每一处都必须有单元测试变红（PLAN.md 7.6）。
 
-  python3 tools/mutate_kt.py          全部试一遍，约 9 分钟
+  python3 tools/mutate_kt.py          全部试一遍，约 15 分钟
   python3 tools/mutate_kt.py 3 9      只试第 3 和第 9 处
 
 改法照 tools/test_ref.py 的 MUTANTS，一处对一处；参考代码里还没轮到手机端做的（写字、签名）先不列。
@@ -44,6 +44,10 @@ MUTANTS = [
     ("失效的图照样给用", JPG, "h != 0L && epoch == mine", "h != 0L", "app.ocam.mark.JpegTest", "JpegTest#就失效"),
     ("温控读不到也算达标", SELF, "hottest in 0 until SEVERE", "hottest < SEVERE", "app.ocam.ui.*", "SelfTestTest#温控读不到"),
     ("点了停下还把 16 块跑完", SELF, "if (stop) throw Cancelled(); embed.embed(y, m)", "embed.embed(y, m)", "app.ocam.ui.*", "SelfTestTest#下一块就不再过网络"),
+    ("读水印读到一半停不下来", SELF, "if (stop) throw Cancelled(); extract.extract(rgb)", "extract.extract(rgb)", "app.ocam.ui.*", "SelfTestTest#下一块也不再过网络"),
+    # 下面两处在写 JPEG 的输出里。小样张不到 64K，走不到扩容，所以要靠用真照片的那几组测试
+    ("写 JPEG 扩容以后从头写", JPEG, "s->pub.next_output_byte = s->out.data() + old;", "s->pub.next_output_byte = s->out.data();", "app.ocam.mark.*", "GoldenTest BigPhotoTest RealModelTest"),
+    ("写完 JPEG 不去掉没用到的尾巴", JPEG, "s->out.resize(s->out.size() - s->pub.free_in_buffer);", "s->out.resize(s->out.size());", "app.ocam.mark.*", "GoldenTest BigPhotoTest RealModelTest"),
 ]
 
 

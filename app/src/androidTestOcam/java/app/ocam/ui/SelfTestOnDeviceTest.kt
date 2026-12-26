@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +24,12 @@ import org.junit.runner.RunWith
 class SelfTestOnDeviceTest {
     @get:Rule val screenAwake = ScreenAwakeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    /** 上一条测试要是中途失败，它开的那一轮可能还在收尾。先等它停干净，免得一条失败带红后面的。 */
+    @Before fun noRunLeftOver() {
+        SelfTestActivity.Run.cancel()
+        waitUntilStopped(60)
+    }
 
     @Test fun selfTest_runsToTheEnd_andWritesReport() {
         val dir = File(context.getExternalFilesDir(null), "reports")
@@ -34,6 +41,12 @@ class SelfTestOnDeviceTest {
                 assertTrue(a.findViewById<View>(R.id.ocam_selftest_start).performClick())           // 点“开始”
                 assertTrue(SelfTestActivity.Run.running)
                 assertEquals(View.VISIBLE, a.findViewById<View>(R.id.ocam_selftest_progress_card).visibility)
+                assertEquals(a.getString(R.string.ocam_selftest_preparing), a.findViewById<TextView>(R.id.ocam_selftest_progress_text).text.toString())
+            }
+            while (SelfTestActivity.Run.running && !SelfTestActivity.Run.drawn) Thread.sleep(20)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { a ->                                  // 样张画完，开始处理第 1 张：字要跟着换，不能一直写“正在画样张”
+                if (SelfTestActivity.Run.done == 0) assertEquals(a.getString(R.string.ocam_selftest_progress, 1, 5), a.findViewById<TextView>(R.id.ocam_selftest_progress_text).text.toString())
             }
             val deadline = System.currentTimeMillis() + 10 * 60_000
             while (SelfTestActivity.Run.running && System.currentTimeMillis() < deadline) Thread.sleep(500)
@@ -109,10 +122,10 @@ class SelfTestOnDeviceTest {
         val a = inst.startActivitySync(separate()) as SelfTestActivity
         inst.runOnMainSync { a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
         assertTrue(SelfTestActivity.Run.running)
-        context.startActivity(Intent(context, SelfTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))       // 页面在最上面时再打开：回到同一页，不新开
-        Thread.sleep(1000)
+        inst.runOnMainSync { a.startActivity(Intent(a, SelfTestActivity::class.java)) }        // 页面在最上面时，在同一个任务里再打开它：回到同一页，不新开（清单里的 singleTop）
+        Thread.sleep(1500)
         inst.waitForIdleSync()
-        assertEquals(1, SelfTestActivity.Run.pages.get())
+        assertEquals("页面已经在最上面，再打开却新开了一个", 1, SelfTestActivity.Run.pages.get())
         // 中间隔着别的页面时才开得出第二个（以后“安全”页和桌面图标并存就会这样）。这里用测试库自带的空白页垫在中间
         context.startActivity(Intent().setClassName(inst.context.packageName, "androidx.test.core.app.InstrumentationActivityInvoker\$EmptyActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Thread.sleep(1500)
@@ -149,6 +162,40 @@ class SelfTestOnDeviceTest {
         inst.runOnMainSync { a.finish() }                               // 最后一页离开：停
         waitUntilStopped(60)
         assertEquals(0, SelfTestActivity.Run.pages.get())
+    }
+
+    /** 第三轮复验发现的：页面看不见的时候状态变了，回来要马上换成新的，不能停在旧画面上（那时再点会悄悄开新一轮）。 */
+    @Test fun comingBackAfterTheRunEndedBehindAnotherPage_showsTheNewState() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val a = inst.startActivitySync(Intent(context, SelfTestActivity::class.java).putExtra(SelfTestActivity.EXTRA_QUICK, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SelfTestActivity
+        try {
+            inst.runOnMainSync { a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
+            assertTrue(SelfTestActivity.Run.running)
+            context.startActivity(Intent().setClassName(inst.context.packageName, "androidx.test.core.app.InstrumentationActivityInvoker\$EmptyActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val covered = System.currentTimeMillis() + 10_000
+            while (SelfTestActivity.Run.listeners.isNotEmpty() && System.currentTimeMillis() < covered) Thread.sleep(100)
+            assertEquals("页面被盖住以后，它的监听应该摘掉", 0, SelfTestActivity.Run.listeners.size)
+            assertEquals(1, SelfTestActivity.Run.pages.get())           // 只是看不见，页面还在，所以自检不停
+            assertTrue(SelfTestActivity.Run.running && !SelfTestActivity.Run.stopping)
+            SelfTestActivity.Run.cancel()                               // 页面看不见的这段时间里，自检结束了
+            waitUntilStopped(60)
+            inst.runOnMainSync { assertEquals(a.getString(R.string.ocam_selftest_stop), a.findViewById<TextView>(R.id.ocam_selftest_start).text.toString()) }     // 没人通知它，画面还是旧的
+            context.startActivity(Intent(context, SelfTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))       // 回到这一页
+            val back = System.currentTimeMillis() + 10_000
+            while (SelfTestActivity.Run.listeners.isEmpty() && System.currentTimeMillis() < back) Thread.sleep(100)
+            inst.waitForIdleSync()
+            assertEquals(1, SelfTestActivity.Run.listeners.size)
+            assertEquals(1, SelfTestActivity.Run.pages.get())
+            inst.runOnMainSync {
+                val button = a.findViewById<TextView>(R.id.ocam_selftest_start)
+                assertEquals(a.getString(R.string.ocam_selftest_again), button.text.toString())
+                assertEquals(View.GONE, a.findViewById<View>(R.id.ocam_selftest_progress_card).visibility)
+                assertEquals(a.getString(R.string.ocam_selftest_stopped), a.findViewById<TextView>(R.id.ocam_selftest_verdict).text.toString())
+            }
+        } finally {
+            inst.runOnMainSync { a.finish() }
+            waitUntilStopped(60)
+        }
     }
 
     @Test fun tappingStartTwiceInARow_startsOnce_andDoesNotStop() {

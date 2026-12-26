@@ -142,6 +142,7 @@ android {
     testOptions { unitTests.all { test ->
         if (test.name.contains("Ocam")) {
             test.dependsOn("ocamHostNative")
+            test.inputs.dir(layout.projectDirectory.dir("src/ocam/cpp")).withPropertyName("ocamCpp").withPathSensitivity(PathSensitivity.RELATIVE)   // 只改了 C++ 也要重跑，不能算“没变”
             test.systemProperty("java.library.path", layout.buildDirectory.dir("ocam/host").get().asFile.path)   // 单元测试在电脑上跑，用电脑版的 libocam
             test.systemProperty("ocam.root", rootProject.projectDir.path)
             test.systemProperty("java.awt.headless", "true")       // 测试里用 ImageIO 画样张，不许它在桌面上弹图标

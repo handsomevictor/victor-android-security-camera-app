@@ -125,7 +125,6 @@ class Jpg(bytes: ByteArray) : AutoCloseable {
     }
 
     @Synchronized override fun close() {
-        epoch++
         if (h != 0L) Native.nClose(h)
         h = 0
     }

@@ -26,13 +26,14 @@ interface Probe {
     fun memory(): IntArray
 }
 
-class SelfTest(embed: Embedder, private val extract: Extractor, private val probe: Probe, private val sample: (Int) -> ByteArray, private val progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) {
+class SelfTest(embed: Embedder, extract: Extractor, private val probe: Probe, private val sample: (Int) -> ByteArray, private val progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) {
     constructor(model: Model, probe: Probe, sample: (Int) -> ByteArray, progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) : this(model.embedder, model.extractor, probe, sample, progress)
 
     @Volatile private var stop = false
 
-    /** 写入网络外面包一层：16 块之间每一块都看一眼要不要停。时间几乎都花在这 16 块上，所以点了“停下”不用等整张处理完。 */
+    /** 两个网络外面各包一层：每一块过网络之前都看一眼要不要停。时间几乎都花在这上面（写 16 块，读 16 块），所以点了“停下”不用等整张处理完。 */
     private val embedder = Embedder { y, m -> if (stop) throw Cancelled(); embed.embed(y, m) }
+    private val extractor = Extractor { rgb -> if (stop) throw Cancelled(); extract.extract(rgb) }
 
     /** 让正在跑的自检尽快停下。 */
     fun cancel() { stop = true }
@@ -68,11 +69,12 @@ class SelfTest(embed: Embedder, private val extract: Extractor, private val prob
                 val lap = Lap { name -> val now = System.nanoTime(); steps.put(name, (now - t) / 1_000_000); t = now }
                 val out = Photo.protect(jpg, k, Mark128.pack(k, Mark128.EPOCH + i, null, null, 0, i), emptyMap(), embedder, lap = lap)
                 val total = (System.nanoTime() - t0) / 1_000_000
+                if (stop) throw Cancelled()
                 t = System.nanoTime()
                 val back = Photo.restore(out.final, k)
                 val restoreMs = (System.nanoTime() - t) / 1_000_000
                 t = System.nanoTime()
-                val mark = Photo.read(out.final, k, extract)
+                val mark = Photo.read(out.final, k, extractor)
                 val readMs = (System.nanoTime() - t) / 1_000_000
                 val good = back.same && back.original.contentEquals(out.original) && mark?.no == i
                 if (!good) wrong++

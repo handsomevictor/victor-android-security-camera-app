@@ -125,7 +125,7 @@ class SelfTestActivity : AppCompatActivity() {
             ui.ocamSelftestProgress.isIndeterminate = Run.done == 0
             ui.ocamSelftestProgress.max = Run.total
             ui.ocamSelftestProgress.setProgressCompat(Run.done, true)
-            ui.ocamSelftestProgressText.text = if (Run.done == 0) getString(R.string.ocam_selftest_preparing) else getString(R.string.ocam_selftest_progress, minOf(Run.done + 1, Run.total), Run.total)
+            ui.ocamSelftestProgressText.text = if (!Run.drawn) getString(R.string.ocam_selftest_preparing) else getString(R.string.ocam_selftest_progress, minOf(Run.done + 1, Run.total), Run.total)
             ui.ocamSelftestProgressDetail.text = if (Run.done == 0) "" else getString(R.string.ocam_selftest_last, seconds(Run.lastMs))
             ui.ocamSelftestProgressDetail.visibility = if (Run.done == 0) View.GONE else View.VISIBLE       // 没有字的时候不留一行空白
         }
@@ -176,6 +176,7 @@ class SelfTestActivity : AppCompatActivity() {
     object Run {
         @Volatile var running = false; private set
         @Volatile var stopping = false; private set                     // 已经叫停，还在等手上这一步做完
+        @Volatile var drawn = false; private set                        // 样张画完了，已经在处理第 1 张
         @Volatile var done = 0; private set
         @Volatile var total = 0; private set
         @Volatile var lastMs = 0L; private set
@@ -195,11 +196,12 @@ class SelfTestActivity : AppCompatActivity() {
 
         @Synchronized fun start(app: android.content.Context, size: Pair<Int, Int>, count: Pair<Int, Int>) {
             if (running) return
-            running = true; done = 0; total = count.first + count.second; result = null; report = null; error = null
+            running = true; drawn = false; done = 0; total = count.first + count.second; result = null; report = null; error = null
             Thread({
                 try {
                     Model.open(app.assets).use { model ->
-                        val t = SelfTest(model, probe(app), { samplePhoto(it.toLong(), size.first, size.second) }) { d, n, ms -> done = d; total = n; lastMs = ms; changed() }
+                        val sample = { i: Int -> samplePhoto(i.toLong(), size.first, size.second).also { if (i == count.first - 1) { drawn = true; changed() } } }
+                        val t = SelfTest(model, probe(app), sample) { d, n, ms -> done = d; total = n; lastMs = ms; changed() }
                         synchronized(this) { test = t; if (stopping) t.cancel() }           // 还在装模型的时候就叫停了
                         val json = t.run(count.first, count.second)
                         val dir = File(app.getExternalFilesDir(null), "reports").apply { mkdirs() }
