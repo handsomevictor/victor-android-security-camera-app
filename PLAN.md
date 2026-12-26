@@ -742,7 +742,7 @@ GrapheneOS 出了新版相机，一条命令换上去。
 ### A4 嵌入方式：直接改 JPEG 的亮度系数
 
 - **为什么**：不解码再压缩，所以没有二次损失；颜色完全不动；改动都是整数，可以精确还原。
-- **怎么做**：改动图转回传感器方向，按 8×8 做 DCT，除以量化表取整，加到亮度系数上。每个系数的步长至少 3，补丁才能从约 0.4 MB 降到 0.2 MB。会超出 JPEG 范围的系数不改。补丁就是这些整数，按频率排好后用 xz 压缩。
+- **怎么做**：改动图转回传感器方向，按 8×8 做 DCT，除以量化表取整，加到亮度系数上。每个系数的步长至少 3，补丁才能从约 0.4 MB 降到 0.2 MB。会超出 JPEG 范围的系数不改。补丁就是这些整数，按频率排好后用 xz 压缩。手机端用 xz 第 1 档（参考代码用第 6 档）：1200 万像素的照片补丁大 18%，压缩快 9 倍；解压不分档位，两边互相读得了。
 - **没选**：解码成像素、加水印、再存成 JPEG。画质多损失一次，也还原不出原图。
 
 ### A5 强度：JND 加按画质定标
@@ -917,7 +917,7 @@ testdata/phone/                            手机照片（不进 Git）
 docs/
 ```
 
-现成库：c2pa-android、ONNX Runtime、OpenCV 官方安卓包、`org.tukaani:xz`、`androidx.credentials`、`androidx.dynamicanimation`。测试用 Kotest 的 `kotest-property`。
+现成库：c2pa-android、ONNX Runtime、OpenCV 官方安卓包、`org.tukaani:xz`、`androidx.credentials`、`androidx.dynamicanimation`。ONNX Runtime 的安卓包自带联网权限和一个上报使用情况的启动组件，在 `app/src/ocam/AndroidManifest.xml` 里去掉了；以后每加一个库，都要看它的清单带进来什么（`docs/LESSONS.md` 第 34 条）。测试用 Kotest 的 `kotest-property`。
 
 ### 6.1 接口：上游文件里只插这几行
 
@@ -1083,7 +1083,7 @@ dependencies {
 - 装 Android SDK 要接受 Google 的许可协议（`android-sdk-license`，以及 ARM 系统镜像的 `android-sdk-arm-dbt-license`）。这要作者亲口同意，CC 不能自己加上 `--accept-licenses`。要装的包换了，许可也可能跟着换，先看清楚是哪几份再问作者。
 - Android SDK 新的 `android` 命令默认会向 Google 上报用了哪些命令和选项（`sdkmanager` 现在只是它的外壳）。`setup_local.py` 每次都带 `--no-metrics`；模拟器用 `-no-metrics` 启动。不要绕开脚本直接运行这些命令。
 - 这些变量由 `tools/ocam_env.py` 定下，`.claude/settings.json` 和 `session.py` 在 CC 启动时设好，不要改，也不要清掉：`ANDROID_ADB_SERVER_PORT`、`ADB_USB`、`ADB_MDNS`、`ADB_EMU`、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`JAVA_HOME`、`GRADLE_USER_HOME`、`ANDROID_USER_HOME`、`ANDROID_AVD_HOME`、`UV_CACHE_DIR`、`UV_PYTHON_INSTALL_DIR`、`npm_config_cache`、`HYPOTHESIS_STORAGE_DIRECTORY`。
-- 还在用电脑上原有的：`python3`、`uv`、`node`、`git`、`gh` 这几个程序本身，只运行，不改它们的设置。程序运行时系统会往它自己的临时目录写短命的文件，这一点避免不了；CC 自己跑测试时把 `TMPDIR` 指到 `.local/tmp`。
+- 还在用电脑上原有的：`python3`、`uv`、`node`、`git`、`gh` 这几个程序本身，还有系统自带的 C++ 编译器（`/usr/bin/c++`，单元测试用它把 `app/src/ocam/cpp/` 编成电脑上能装载的库，这样电脑上的测试跑的是和手机同一份 C++；cmake 和 ninja 仍然用 `.local/android-sdk/` 里的），只运行，不改它们的设置。程序运行时系统会往它自己的临时目录写短命的文件，这一点避免不了；CC 自己跑测试时把 `TMPDIR` 指到 `.local/tmp`。
 - 只有手机例外：`tools/phone.py` 用电脑上原有的那个 adb 服务（端口 5037），因为手机是和别的项目共用的。它只在作者同意以后才发命令，见 7.4。
 - GitHub 上的机器是一次性的，用它自带的工具，不用 `setup_local.py`。
 - 不用 GPU 做计算。PyTorch 固定用 CPU，`torch.set_num_threads(4)`；ONNX Runtime 也限 4 线程。

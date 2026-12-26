@@ -58,7 +58,7 @@ class SelfTest(private val model: Model, private val probe: Probe, private val s
                 val steps = JSONObject()
                 var t = System.nanoTime()
                 val t0 = t
-                val lap = Lap { name -> val now = System.nanoTime(); steps.put(name, (now - t) / 1_000_000); t = now }
+                val lap = Lap { name -> if (stop) throw Cancelled(); val now = System.nanoTime(); steps.put(name, (now - t) / 1_000_000); t = now }      // 每一步之间都能停，不用等整张处理完
                 val out = Photo.protect(jpg, k, Mark128.pack(k, Mark128.EPOCH + i, null, null, 0, i), emptyMap(), model.embedder, lap = lap)
                 val total = (System.nanoTime() - t0) / 1_000_000
                 t = System.nanoTime()
@@ -80,7 +80,7 @@ class SelfTest(private val model: Model, private val probe: Probe, private val s
             for (i in 0 until then) {
                 if (stop) throw Cancelled()
                 val t0 = System.nanoTime()
-                Photo.protect(photos[i % first], k, Mark128.pack(k, Mark128.EPOCH + first + i, null, null, 0, first + i), emptyMap(), model.embedder)
+                Photo.protect(photos[i % first], k, Mark128.pack(k, Mark128.EPOCH + first + i, null, null, 0, first + i), emptyMap(), model.embedder, lap = { if (stop) throw Cancelled() })
                 val total = (System.nanoTime() - t0) / 1_000_000
                 val th = probe.thermal()
                 hottest = maxOf(hottest, th)
@@ -97,7 +97,7 @@ class SelfTest(private val model: Model, private val probe: Probe, private val s
                 .put("summary", JSONObject().put("photos", all.size).put("median_ms", median).put("min_ms", sorted.first()).put("max_ms", sorted.last()).put("wrong", wrong)
                     .put("thermal_start", startThermal).put("thermal_max", hottest)
                     .put("peak_native_mb", peak[0]).put("peak_java_mb", peak[1]).put("peak_total_mb", peak[2])
-                    .put("pass", wrong == 0 && median <= LIMIT_MS && hottest < SEVERE))
+                    .put("pass", wrong == 0 && median <= LIMIT_MS && hottest in 0 until SEVERE))        // 温控读不到（-1）不能算达标
                 .put("not_yet", JSONArray(listOf("钥匙放在哪里、签名要多久、出生证明（第 3 步）", "系统网络时间和卫星时间（第 3 步）", "每个镜头输出的 JPEG（第 4 步）")))
         } finally {
             watch.interrupt()

@@ -76,7 +76,7 @@ struct Jpg {
     Err err{};
     jpeg_progress_mgr progress{};
     jvirt_barray_ptr* coef = nullptr;
-    bool created = false;
+    volatile bool created = false;                  // longjmp 回来以后还要读它，不是 volatile 的话值不确定
     std::vector<uint8_t> pix, body;                     // 解开的图（正立方向）；补丁的正文
     std::vector<float> res;                             // 改动图，和亮度图一样大
     int pw = 0, ph = 0, pch = 0, po = 1;
@@ -107,7 +107,7 @@ void decode(const Jpg* j, int channels, int o, int wu, uint8_t* dst) {
     progress.progress_monitor = on_progress;
     Err err;
     setup(&err);
-    bool created = false;
+    volatile bool created = false;                  // longjmp 回来以后还要读它，不是 volatile 的话值不确定
     const bool ok = guarded(&err, [&] {
         d.err = &err.pub;
         jpeg_create_decompress(&d);
@@ -201,7 +201,7 @@ std::vector<uint8_t> jpg_write(Jpg* j) {
     setup(&err);
     unsigned char* buf = nullptr;
     unsigned long size = 0;
-    bool created = false;
+    volatile bool created = false;                  // longjmp 回来以后还要读它，不是 volatile 的话值不确定
     const bool ok = guarded(&err, [&] {
         c.err = &err.pub;
         jpeg_create_compress(&c);
@@ -331,7 +331,7 @@ int jpg_embed(Jpg* j, uint8_t kout[64]) {
                     for (int y = 0; y < 8; y++) s += m[u][y] * t[y][v];
                     const int i = u * 8 + v;
                     const double e0 = std::nearbyint(static_cast<double>(static_cast<float>(s)) / step[i]);        // 四舍六入五成双，和 numpy 的 rint 一样
-                    int e = std::fabs(e0) > 32767 ? 0 : static_cast<int>(e0);
+                    int e = std::fabs(e0) <= 32767 ? static_cast<int>(e0) : 0;                // 太大的、不是数的（NaN）都当 0：直接转成整数是未定义的
                     const int c1 = c[i] + e * kout[i];
                     if (c1 > 1023 || c1 < -1023) e = 0;                 // 会超出 JPEG 范围的系数不改
                     if (e == 0) continue;

@@ -122,6 +122,7 @@ android {
             ndk { abiFilters += "arm64-v8a" }
             buildConfigField("String", "REPO", "\"${ocam.getProperty("repo")}\"")
             resValue("string", "ocam_name", "Original")
+            proguardFiles("src/ocam/proguard-ocam.pro")              // 上游的规则文件不改，我们的另放一份
         }
     }
     buildTypes {

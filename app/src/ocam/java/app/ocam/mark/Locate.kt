@@ -52,12 +52,13 @@ object Locate {
     }
 
     private fun mat(p: Jpg.Pixels): Mat {
+        p.requireValid()
         require(p.data.isDirect && (p.channels == 1 || p.channels == 3) && p.width > 0 && p.height > 0) { "要 1 个或 3 个通道的图" }
         require(p.data.capacity().toLong() >= p.width.toLong() * p.height * p.channels) { "图像数据不够长" }
         return Mat(p.height, p.width, if (p.channels == 3) CvType.CV_8UC3 else CvType.CV_8UC1, p.data)
     }
 
-    /** 取特征点。图太小、没有纹理时也会返回，只是 count 很少。p 的数据在这个函数返回之前不能放掉。 */
+    /** 取特征点。图太小、没有纹理时也会返回，只是 count 很少。p 的数据在这个函数返回之前不能放掉（开头会查它有没有失效）。 */
     fun features(p: Jpg.Pixels): Features {
         check(ready) { "OpenCV 没有装载上" }
         Mats().use { m ->

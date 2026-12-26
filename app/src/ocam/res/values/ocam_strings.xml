@@ -5,6 +5,7 @@
     <string name="ocam_selftest_intro">用程序画的样张把整套处理跑 25 遍，量一量这台手机处理一张要多久、会不会发烫。不联网，不碰你的照片，大约几分钟。</string>
     <string name="ocam_selftest_start">开始</string>
     <string name="ocam_selftest_stop">停下</string>
+    <string name="ocam_selftest_stopping">正在停下…</string>
     <string name="ocam_selftest_again">再跑一次</string>
     <string name="ocam_selftest_save">把报告存到别处</string>
     <string name="ocam_selftest_preparing">正在画样张</string>
@@ -22,6 +23,7 @@
     <string name="ocam_selftest_result_check_bad">%1$d 张里有 %2$d 张不对</string>
     <string name="ocam_selftest_verdict_ok">达标：处理一张不超过 10 秒，也没有热到降速。</string>
     <string name="ocam_selftest_verdict_slow">没达标：处理一张超过 10 秒，或者热到了降速。把报告交给开发者。</string>
+    <string name="ocam_selftest_verdict_no_thermal">读不到这台手机的温控状态，不能算达标。把报告交给开发者。</string>
     <string name="ocam_selftest_verdict_wrong">有照片没能还原或读不出水印。把报告交给开发者。</string>
     <string name="ocam_selftest_report_at">报告已经存在这个 App 自己的文件夹里：reports/%1$s</string>
     <string name="ocam_selftest_saved">存好了</string>

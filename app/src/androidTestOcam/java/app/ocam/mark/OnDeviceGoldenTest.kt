@@ -114,8 +114,12 @@ class OnDeviceGoldenTest {
         val (_, ref) = body(reference)
         assertEquals(ref.size, mine.size)
         val differ = ref.indices.count { ref[it] != mine[it] }
-        File(out, "real-net.txt").writeText("${ref.size} 个系数里有 $differ 个和参考代码不一样；改了 ${mine.count { it.toInt() != 0 }} 个\n")
-        assertTrue("$differ / ${ref.size}", differ * 100 <= ref.size)
+        val touched = ref.indices.count { ref[it].toInt() != 0 || mine[it].toInt() != 0 }       // 两边至少有一边改过的
+        val far = ref.indices.maxOf { kotlin.math.abs(ref[it] - mine[it]) }
+        File(out, "real-net.txt").writeText("${ref.size} 个系数里有 $differ 个和参考代码不一样；改了 ${mine.count { it.toInt() != 0 }} 个；两边至少一边改过的 $touched 个里 ${touched - differ} 个相同，最多差 $far\n")
+        assertTrue("$differ / ${ref.size}", differ * 100 <= ref.size)                         // 计划的口径：全部系数里至少 99% 相同
+        assertTrue("差得最多的有 $far", far <= 1)                                              // 不一样的只能是取整时差 1：半精度的网络在不同处理器上算出来有细微差别
+        assertTrue("改过的 $touched 个里有 $differ 个不一样", differ * 100 <= touched * 15)    // 更严的口径：只看改过的，至少 85% 相同
         assertTrue(mine.count { it.toInt() != 0 } * 100 > mine.size)
         check(Photo.read(made.final, fakeKeys, model.extractor))
         assertTrue(Photo.restore(made.final, fakeKeys).same)

@@ -142,9 +142,13 @@ def check(folder):                                      # 手机端写的成品�
                 assert got and (got["no"], got["key_id"], got["t"]) == (MARK["no"], MARK["key_id"], MARK["t"]), "real：水印读不出来"
                 _, body = body_of(final)
                 ref = body_of((OUT / "real.final.jpg").read_bytes())[1]
-                same_share = float(np.mean(np.frombuffer(body, np.int8) == np.frombuffer(ref, np.int8)))
+                mine, theirs = np.frombuffer(body, np.int8).astype(int), np.frombuffer(ref, np.int8).astype(int)
+                same_share = float(np.mean(mine == theirs))
+                touched = (mine != 0) | (theirs != 0)       # 两边至少有一边改过的：只看它们，口径更严
+                touched_share, far = float(np.mean(mine[touched] == theirs[touched])), int(np.abs(mine - theirs).max())
                 assert same_share >= .99, "real：系数改动只有 %.2f%% 相同" % (same_share * 100)
-                line += "；水印读得出；系数改动 %.3f%% 相同" % (same_share * 100)
+                assert far <= 1 and touched_share >= .85, "real：改过的系数里只有 %.2f%% 相同，最多差 %d" % (touched_share * 100, far)
+                line += "；水印读得出；系数改动 %.3f%% 相同；只看改过的 %d 个是 %.2f%%，最多差 %d" % (same_share * 100, int(touched.sum()), touched_share * 100, far)
             print(line)
     print("参考代码能读手机端写的 %d 张" % len(files))
     crops = pathlib.Path(folder) / "locate.json"

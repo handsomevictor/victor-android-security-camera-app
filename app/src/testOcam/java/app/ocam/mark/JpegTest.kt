@@ -146,7 +146,7 @@ class JpegTest {
                 val packed = Segments.put(shot.jpg, edge)
                 assertArrayEquals(edge, Segments.get(packed))
                 assertEquals(if (full == 65523) 1 else 2, Segments.walk(packed).count { it.marker == 0xEA })
-                assertTrue(Segments.walk(packed).all { it.end - it.start <= 65537 })
+                assertTrue(Segments.walk(packed).all { it.marker == 0xDA || it.end - it.start <= 65537 })      // 最后一段（SOS）带着全部图像数据，没有这个上限
             }
             assertArrayEquals(luma(shot.jpg, shot.o).first, luma(out, shot.o).first)
             if (!shot.icc) assertArrayEquals(pixels(shot.jpg), pixels(out))           // 假的色彩配置 JDK 不认，所以只在没有它的时候用 JDK 看
@@ -198,6 +198,42 @@ class JpegTest {
             assertFalse(Segments.get(again.final).copyOfRange(4, 20).contentEquals(Segments.get(out.final).copyOfRange(4, 20)))
             assertArrayEquals(out.original, again.original)
         }
+    }
+
+    @Test fun `锁盒被搬到另一张照片上：还原得出东西，但和记下的原图哈希对不上`() {
+        val a = Photo.protect(TestPhotos.photo(1, 96, 128, 1), k, ct, emptyMap(), Fixtures.goldenEmbed, 1f)
+        val b = Photo.protect(TestPhotos.photo(2, 96, 128, 1), k, ct, emptyMap(), Fixtures.goldenEmbed, 1f)
+        assertTrue(Photo.restore(a.final, k).same)
+        val moved = Photo.restore(Segments.put(b.original, Segments.get(a.final)), k)      // 画面是 b 的，锁盒是 a 的
+        assertFalse("画面被换过，还说和原图一样", moved.same)
+        assertFalse(moved.original.contentEquals(a.original))
+    }
+
+    @Test fun `截断的照片不处理，报“照片文件不完整”`() {
+        val jpg = TestPhotos.photo(3, 200, 160, 1)
+        for (keep in listOf(jpg.size * 9 / 10, jpg.size * 6 / 10)) {
+            try {
+                Photo.protect(jpg.copyOf(keep), k, ct, emptyMap(), Fixtures.goldenEmbed)
+                throw AssertionError("只剩 $keep 个字节的照片也处理了")
+            } catch (e: IOException) {
+                assertEquals("照片文件不完整", e.message)
+            }
+        }
+    }
+
+    @Test fun `解开的图在 embed、再 decode、close 之后就失效，再用会被拦下`() {
+        val jpg = TestPhotos.photo(4, 64, 64, 1)
+        val stale = ArrayList<Jpg.Pixels>()
+        Jpg(jpg).use { j ->
+            j.decode(1, 1); val first = j.pixels(); first.requireValid()
+            j.decode(3, 1); stale += first
+            val second = j.pixels(); second.requireValid()
+            j.decode(1, 1); stale += second
+            val third = j.pixels()
+            j.place(FloatArray(SIDE * SIDE) { .5f }, 0, 0, 64, 64); j.jnd(1f); j.embed(); stale += third
+            j.decode(1, 1); stale += j.pixels().also { it.requireValid() }       // 这一块到 close 才失效
+        }
+        for (p in stale) try { p.requireValid(); throw AssertionError("失效的图还能用") } catch (e: IllegalStateException) { assertTrue(true) }
     }
 
     @Test fun `换一把密钥还原不了`() {

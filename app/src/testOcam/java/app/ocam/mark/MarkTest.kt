@@ -68,11 +68,13 @@ class MarkTest {
     }
 
     @Test fun `随便一串数，或者换一把密钥，都解不开`() = prop {
+        var lucky = 0                                                   // 校验只有 24 位，每试一次有 1/1600 万的机会碰巧通过；4000 次里碰上 2 次的机会是亿分之三
         checkAll(2000, raw16, raw16, raw16) { rk, other, ct ->
             val key = Keys.derive(rk)
-            assertNull(Mark128.unpack(key, ct))                         // 碰巧通过的机会是 1/1600 万
-            if (!rk.contentEquals(other)) assertNull(Mark128.unpack(Keys.derive(other), Mark128.pack(key, Mark128.EPOCH, 1.0, 2.0, 3, 4)))
+            if (Mark128.unpack(key, ct) != null) lucky++
+            if (!rk.contentEquals(other) && Mark128.unpack(Keys.derive(other), Mark128.pack(key, Mark128.EPOCH, 1.0, 2.0, 3, 4)) != null) lucky++
         }
+        assertTrue("4000 次里有 $lucky 次解开了", lucky <= 1)
     }
 
     @Test fun `超出范围的输入直接拒绝`() {

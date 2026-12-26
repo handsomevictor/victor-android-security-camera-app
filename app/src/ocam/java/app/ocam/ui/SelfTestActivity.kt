@@ -58,16 +58,23 @@ class SelfTestActivity : AppCompatActivity() {
             v.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
             insets
         }
-        ui.ocamSelftestStart.setOnClickListener { if (Run.running) Run.cancel() else start() }
+        ui.ocamSelftestStart.setOnClickListener { if (Run.running) { Run.cancel(); show() } else start() }       // 按下就有反应：马上变成“正在停下”
         ui.ocamSelftestSave.setOnClickListener { Run.report?.let { saver.launch(it.name) } }
-        Run.listener = { main.post(::show) }
+        Run.listener = listener
         show()
         if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_START, false) && state == null && !Run.running) start()
     }
 
+    /** 这一页自己的监听。离开时只摘自己的：按返回再马上打开，旧页面的 onDestroy 比新页面的 onCreate 晚，不能把新页面的摘掉。 */
+    private val listener: () -> Unit = { main.post { if (!isDestroyed) show() } }
+
+    override fun onPause() {
+        if (isFinishing) Run.cancel()                                   // 离开这一页就停；只是重建、切到后台不停。放在 onPause：它一定比下一个页面的 onCreate 早
+        super.onPause()
+    }
+
     override fun onDestroy() {
-        Run.listener = null
-        if (isFinishing) Run.cancel()                                   // 离开这一页就停；只是重建不停
+        if (Run.listener === listener) Run.listener = null
         super.onDestroy()
     }
 
@@ -79,7 +86,9 @@ class SelfTestActivity : AppCompatActivity() {
 
     private fun show() {
         window.setFlags(if (Run.running) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0, WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        ui.ocamSelftestStart.setText(if (Run.running) R.string.ocam_selftest_stop else if (Run.result != null || Run.error != null) R.string.ocam_selftest_again else R.string.ocam_selftest_start)
+        ui.ocamSelftestStart.isEnabled = !Run.stopping                  // 正在停下的时候不能点：那时点下去会被当成“开始”
+        ui.ocamSelftestStart.alpha = if (Run.stopping) .5f else 1f
+        ui.ocamSelftestStart.setText(if (Run.stopping) R.string.ocam_selftest_stopping else if (Run.running) R.string.ocam_selftest_stop else if (Run.result != null || Run.error != null) R.string.ocam_selftest_again else R.string.ocam_selftest_start)
         ui.ocamSelftestStart.backgroundTintList = ColorStateList.valueOf(getColor(if (Run.running) R.color.ocam_button_secondary else R.color.ocam_jade))
         ui.ocamSelftestStart.setTextColor(getColor(if (Run.running) R.color.ocam_text else R.color.ocam_on_jade))
         ui.ocamSelftestProgressCard.visibility = if (Run.running) View.VISIBLE else View.GONE
@@ -89,6 +98,7 @@ class SelfTestActivity : AppCompatActivity() {
             ui.ocamSelftestProgress.setProgressCompat(Run.done, true)
             ui.ocamSelftestProgressText.text = if (Run.done == 0) getString(R.string.ocam_selftest_preparing) else getString(R.string.ocam_selftest_progress, minOf(Run.done + 1, Run.total), Run.total)
             ui.ocamSelftestProgressDetail.text = if (Run.done == 0) "" else getString(R.string.ocam_selftest_last, seconds(Run.lastMs))
+            ui.ocamSelftestProgressDetail.visibility = if (Run.done == 0) View.GONE else View.VISIBLE       // 没有字的时候不留一行空白
         }
         val s = Run.result?.getJSONObject("summary")
         ui.ocamSelftestResultCard.visibility = if (s != null && !Run.running) View.VISIBLE else View.GONE
@@ -105,7 +115,8 @@ class SelfTestActivity : AppCompatActivity() {
                 getString(R.string.ocam_selftest_result_memory) to getString(R.string.ocam_selftest_result_memory_value, s.getInt("peak_total_mb")),
                 getString(R.string.ocam_selftest_result_check) to if (wrong == 0) getString(R.string.ocam_selftest_result_check_ok, Run.result!!.getJSONArray("first").length())
                 else getString(R.string.ocam_selftest_result_check_bad, Run.result!!.getJSONArray("first").length(), wrong))
-            ui.ocamSelftestVerdict.setText(if (wrong > 0) R.string.ocam_selftest_verdict_wrong else if (s.getBoolean("pass")) R.string.ocam_selftest_verdict_ok else R.string.ocam_selftest_verdict_slow)
+            ui.ocamSelftestVerdict.setText(if (wrong > 0) R.string.ocam_selftest_verdict_wrong else if (s.getBoolean("pass")) R.string.ocam_selftest_verdict_ok
+                else if (s.getInt("thermal_max") < 0) R.string.ocam_selftest_verdict_no_thermal else R.string.ocam_selftest_verdict_slow)
             ui.ocamSelftestVerdict.setTextColor(getColor(if (s.getBoolean("pass")) R.color.ocam_text else R.color.ocam_warning))
             ui.ocamSelftestPath.text = Run.report?.let { getString(R.string.ocam_selftest_report_at, it.name) }
         } else if (Run.error != null) {
@@ -129,6 +140,7 @@ class SelfTestActivity : AppCompatActivity() {
     /** 正在跑的那一次。整个 App 里同一时间只有一次。 */
     object Run {
         @Volatile var running = false; private set
+        @Volatile var stopping = false; private set                     // 已经叫停，还在等手上这一步做完
         @Volatile var done = 0; private set
         @Volatile var total = 0; private set
         @Volatile var lastMs = 0L; private set
@@ -138,7 +150,11 @@ class SelfTestActivity : AppCompatActivity() {
         @Volatile var listener: (() -> Unit)? = null
         private var test: SelfTest? = null
 
-        @Synchronized fun cancel() { test?.cancel() }
+        @Synchronized fun cancel() {
+            if (!running) return
+            stopping = true
+            test?.cancel()
+        }
 
         @Synchronized fun start(app: android.content.Context, size: Pair<Int, Int>, count: Pair<Int, Int>) {
             if (running) return
@@ -147,7 +163,7 @@ class SelfTestActivity : AppCompatActivity() {
                 try {
                     Model.open(app.assets).use { model ->
                         val t = SelfTest(model, probe(app), { samplePhoto(it.toLong(), size.first, size.second) }) { d, n, ms -> done = d; total = n; lastMs = ms; listener?.invoke() }
-                        synchronized(this) { test = t }
+                        synchronized(this) { test = t; if (stopping) t.cancel() }           // 还在装模型的时候就叫停了
                         val json = t.run(count.first, count.second)
                         val dir = File(app.getExternalFilesDir(null), "reports").apply { mkdirs() }
                         val file = File(dir, "selftest-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".json")
@@ -159,8 +175,7 @@ class SelfTestActivity : AppCompatActivity() {
                 } catch (e: Throwable) {                                // 自检就是为了发现问题：出什么错都显示出来，不让 App 崩掉
                     error = app.getString(R.string.ocam_selftest_failed, e.javaClass.simpleName + (e.message?.let { "：$it" } ?: ""))
                 } finally {
-                    synchronized(this) { test = null }
-                    running = false
+                    synchronized(this) { test = null; running = false; stopping = false }
                     listener?.invoke()
                 }
             }, "ocam-selftest").apply { priority = Thread.NORM_PRIORITY - 1 }.start()

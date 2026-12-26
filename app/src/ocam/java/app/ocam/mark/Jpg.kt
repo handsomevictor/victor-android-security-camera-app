@@ -60,15 +60,25 @@ class Jpg(bytes: ByteArray) : AutoCloseable {
     @Synchronized fun write(): ByteArray = checkNotNull(Native.nWrite(handle()))
 
     /** 解成正立方向的图：channels 是 1（亮度）或 3（RGB），o 是 EXIF 方向 1 到 8。 */
-    @Synchronized fun decode(channels: Int, o: Int) = Native.nDecode(handle(), channels, o)
+    @Synchronized fun decode(channels: Int, o: Int) { epoch++; Native.nDecode(handle(), channels, o) }
 
-    class Pixels(val data: ByteBuffer, val width: Int, val height: Int, val channels: Int)
+    /**
+     * 一块图像数据：一个点 channels 个字节，一行一行排。data 是直接缓冲区。
+     * 从 [pixels] 拿到的，data 指着 native 的内存：这张 JPEG close、再 decode、或者 embed 之后就失效了，再用会读到别人的内存。
+     * 用之前调 [requireValid]。
+     */
+    class Pixels(val data: ByteBuffer, val width: Int, val height: Int, val channels: Int, private val valid: () -> Boolean = { true }) {
+        fun requireValid() = check(valid()) { "这块图像数据已经失效了" }
+    }
 
-    /** 解开的图。这块内存在 close 或者下一次 decode 之后就不能再用。 */
+    private var epoch = 0                                               // 每次 native 那边的内存换了地方就加 1
+
+    /** 解开的图。这块内存在 close、下一次 decode、或者 embed 之后就不能再用（[Pixels.requireValid] 会查）。 */
     @Synchronized fun pixels(): Pixels {
         val s = IntArray(3)
         val b = checkNotNull(Native.nPixels(handle(), s))
-        return Pixels(b, s[0], s[1], s[2])
+        val mine = epoch
+        return Pixels(b, s[0], s[1], s[2]) { synchronized(this) { h != 0L && epoch == mine } }
     }
 
     /** 解开的图里的一块，缩到 256x256 再除以 255。 */
@@ -83,7 +93,7 @@ class Jpg(bytes: ByteArray) : AutoCloseable {
 
     class Step(val wide: Boolean, val k: ByteArray)
 
-    /** 改动图：和亮度图一样大，一个点一个 Float。要先 decode(1, o)。这块内存在 close 或者下一次 decode 之后就不能再用。 */
+    /** 改动图：和亮度图一样大，一个点一个 Float。要先 decode(1, o)。这块内存在 close、下一次 decode、或者 embed 之后就不能再用。 */
     @Synchronized fun residual(): FloatBuffer = checkNotNull(Native.nResidual(handle())).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
     /** 改动图乘上人眼能容忍的改动量（JND）和强度。 */
@@ -92,13 +102,14 @@ class Jpg(bytes: ByteArray) : AutoCloseable {
     /** 把改动图改进亮度系数。补丁的正文留在 native，用 [body] 取。 */
     @Synchronized fun embed(): Step {
         val k = ByteArray(64)
+        epoch++                                                         // 亮度图和改动图在这一步里还掉了
         return Step(Native.nEmbed(handle(), k) == 1, k)
     }
 
     /** 亮度系数：一个方块 64 个，一行一行排。 */
     @Synchronized fun coefficients(): ShortArray = ShortArray(blocksW * blocksH * 64).also { Native.nCoefficients(handle(), it) }
 
-    /** 补丁的正文。这块内存在 close 之后就不能再用。 */
+    /** 补丁的正文。这块内存在 close、embed、或者 newBody 之后就不能再用。 */
     @Synchronized fun body(): ByteBuffer = checkNotNull(Native.nBody(handle(), -1)).order(ByteOrder.BIG_ENDIAN)
 
     /** 新开 n 个字节放补丁的正文（还原的时候用）。 */
@@ -114,6 +125,7 @@ class Jpg(bytes: ByteArray) : AutoCloseable {
     }
 
     @Synchronized override fun close() {
+        epoch++
         if (h != 0L) Native.nClose(h)
         h = 0
     }

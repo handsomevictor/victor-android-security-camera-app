@@ -2,6 +2,7 @@ package app.ocam.ui
 
 import android.content.Intent
 import android.view.View
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -53,5 +54,49 @@ class SelfTestOnDeviceTest {
         assertTrue(s.getLong("median_ms") > 0 && s.getInt("peak_total_mb") > 0)
         assertNotNull(json.getJSONObject("device").getString("model"))
         assertEquals(2, json.getJSONArray("first").length())
+    }
+
+    private fun waitUntilStopped(seconds: Int) {
+        val deadline = System.currentTimeMillis() + seconds * 1000
+        while (SelfTestActivity.Run.running && System.currentTimeMillis() < deadline) Thread.sleep(200)
+        assertTrue("$seconds 秒还没停下来", !SelfTestActivity.Run.running)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        Thread.sleep(300)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
+
+    /** 验收时发现的：跑到一半按返回，马上再打开，页面不能卡在“正在跑”。 */
+    @Test fun leavingWhileRunning_stopsTheRun_andTheReopenedPageStillWorks() {
+        val intent = Intent(context, SelfTestActivity::class.java).putExtra(SelfTestActivity.EXTRA_QUICK, true)
+        val first = ActivityScenario.launch<SelfTestActivity>(intent)
+        first.onActivity { it.findViewById<View>(R.id.ocam_selftest_start).performClick() }
+        assertTrue(SelfTestActivity.Run.running)
+        Thread.sleep(3000)
+        first.onActivity { it.finish() }                                // 相当于按返回
+        ActivityScenario.launch<SelfTestActivity>(intent).use { second ->
+            waitUntilStopped(60)
+            second.onActivity { a ->
+                val button = a.findViewById<TextView>(R.id.ocam_selftest_start)
+                assertTrue(button.isEnabled)
+                assertEquals(a.getString(R.string.ocam_selftest_again), button.text.toString())
+                assertEquals(View.GONE, a.findViewById<View>(R.id.ocam_selftest_progress_card).visibility)
+                assertEquals(a.getString(R.string.ocam_selftest_stopped), a.findViewById<TextView>(R.id.ocam_selftest_verdict).text.toString())
+                button.performClick()                                   // 新页面上再开始一次
+            }
+            assertTrue(SelfTestActivity.Run.running)
+            Thread.sleep(2000)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            second.onActivity { a ->
+                val button = a.findViewById<TextView>(R.id.ocam_selftest_start)
+                assertEquals(View.VISIBLE, a.findViewById<View>(R.id.ocam_selftest_progress_card).visibility)
+                assertEquals(a.getString(R.string.ocam_selftest_stop), button.text.toString())
+                button.performClick()                                   // 点“停下”：马上有反应，而且不能再点
+                assertEquals(a.getString(R.string.ocam_selftest_stopping), button.text.toString())
+                assertTrue(!button.isEnabled)
+            }
+            waitUntilStopped(60)
+            second.onActivity { a -> assertTrue(a.findViewById<View>(R.id.ocam_selftest_start).isEnabled) }
+        }
+        first.close()
     }
 }
