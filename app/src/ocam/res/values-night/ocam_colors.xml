@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 列表页的颜色，深色。数值来自 design/DESIGN.md“颜色”。 -->
+<resources>
+    <color name="ocam_page">#0B0C0D</color>
+    <color name="ocam_card">#17181B</color>
+    <color name="ocam_button_secondary">#2B2D31</color>
+    <color name="ocam_text">#F5F5F3</color>
+    <color name="ocam_text_secondary">#B4B6BA</color>
+    <color name="ocam_divider">#2B2D31</color>
+    <color name="ocam_jade">#8FE3C0</color>
+    <color name="ocam_on_jade">#06251A</color>
+    <color name="ocam_warning">#FFC46B</color>
+</resources>

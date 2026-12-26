@@ -3,6 +3,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- 默认不联网。ONNX Runtime 的安卓包自己带了联网权限和一个上报使用情况的启动组件（TelemetryInitializer），
+         这里把三样都去掉：没有联网权限，它想连也连不出去。第 7 步给 Net.kt 加回联网权限时，上报组件仍然要去掉，
+         并且要测 ONNX Runtime 不会自己联网（docs/LESSONS.md 第 34 条）。 -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
     <!-- 上游在 buildTypes 里写死了 app_name，优先级比风味高，所以应用名用我们自己的字符串盖过去（PLAN.md 第 11 节）。 -->
     <application
         android:label="@string/ocam_name"
@@ -15,6 +21,19 @@
             android:label="@string/ocam_name"
             android:targetActivity=".ui.activities.MainActivity"
             tools:replace="android:label" />
+
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+
+        <!-- 自检页（F20）。不对外：正式版只能从 App 里进；调试版和试用版另有一个桌面图标（见 src/ocamDebug、src/ocamTrial）。 -->
+        <activity
+            android:name="app.ocam.ui.SelfTestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:label="@string/ocam_selftest_title"
+            android:theme="@style/Theme.Ocam.List" />
 
     </application>
 

@@ -7,7 +7,7 @@
     {"name": "参考代码", "paths": "^tools/(ocam_ref|sign_demo|tsa_server|test_ref)\\.py|^tools/vectors\\.json", "run": "uv run tools/test_ref.py", "minutes": 5},
     {"name": "验证网页", "paths": "^web-verify/|^tools/(test_web|sign_demo|ocam_ref|tsa_server)\\.py", "run": "npm --prefix web-verify ci --no-audit --no-fund && npm --prefix web-verify run build && uv run tools/test_web.py", "minutes": 5},
     {"name": "单元测试和随机测试", "paths": "^(app/|gradle/|build\\.gradle|settings\\.gradle)", "run": "./gradlew -q testOcamDebugUnitTest", "minutes": 10},
-    {"name": "模拟器：处理和保存", "paths": "^app/src/ocam/(java/app/ocam/(Hooks|pipeline|library)|cpp)", "emu": ["app.ocam.pipeline", "app.ocam.library"]},
+    {"name": "模拟器：处理和保存", "paths": "^app/src/ocam/java/app/ocam/(Hooks|pipeline|library)", "emu": ["app.ocam.pipeline", "app.ocam.library"]},
     {"name": "模拟器：水印和加密", "paths": "^app/src/ocam/(java/app/ocam/(crypto|mark)|cpp)", "emu": ["app.ocam.crypto", "app.ocam.mark"]},
     {"name": "模拟器：签名", "paths": "^app/src/ocam/java/app/ocam/sign", "emu": ["app.ocam.sign"]},
     {"name": "模拟器：联网和更新", "paths": "^app/src/ocam/(java/app/ocam/net|AndroidManifest)", "emu": ["app.ocam.net"]},

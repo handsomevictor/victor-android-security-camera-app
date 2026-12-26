@@ -136,5 +136,77 @@ android {
             resValue("string", "ocam_name", "Original 调试")
         }
     }
-    androidResources { localeFilters += "zh-rCN" }
+    androidResources { localeFilters += "zh-rCN"; noCompress += "onnx" }        // 模型不压缩：能直接映射进内存
+    externalNativeBuild { cmake { path = file("src/ocam/cpp/CMakeLists.txt") } }
+    testOptions { unitTests.all { test ->
+        if (test.name.contains("Ocam")) {
+            test.dependsOn("ocamHostNative")
+            test.systemProperty("java.library.path", layout.buildDirectory.dir("ocam/host").get().asFile.path)   // 单元测试在电脑上跑，用电脑版的 libocam
+            test.systemProperty("ocam.root", rootProject.projectDir.path)
+            test.systemProperty("java.awt.headless", "true")       // 测试里用 ImageIO 画样张，不许它在桌面上弹图标
+            test.maxHeapSize = "3g"
+            test.jvmArgs("-XX:MaxDirectMemorySize=3g")
+        }
+    } }
+}
+dependencies {
+    // 我们用的库都写在这里，不动 gradle/libs.versions.toml。加了库要重新生成 gradle/verification-metadata.xml。
+    "ocamImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")       // 跑 Pixel Seal 的两个网络
+    "ocamImplementation"("org.tukaani:xz:1.13")                                         // 补丁的压缩
+    "testOcamImplementation"("junit:junit:4.13.2")
+    "testOcamImplementation"("io.kotest:kotest-property:6.3.0")                         // 随机测试
+    "testOcamImplementation"("com.microsoft.onnxruntime:onnxruntime:1.32.0")            // 电脑上的 ONNX Runtime，和手机上的同一个版本
+    "testOcamImplementation"("org.json:json:20261213")                                  // 电脑上没有安卓自带的 org.json
+}
+
+// 电脑版的 libocam：同一份 C++，给单元测试用。cmake 用 Android SDK 里的那一份，编译器用电脑自带的。
+abstract class OcamHostNative @javax.inject.Inject constructor(private val ops: org.gradle.process.ExecOperations) : DefaultTask() {
+    @get:InputDirectory abstract val source: DirectoryProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+    @get:Internal abstract val sdk: Property<String>
+    @TaskAction fun build() {
+        val cmake = File(sdk.get()).resolve("cmake").listFiles()?.sortedBy { it.name }?.lastOrNull()?.resolve("bin/cmake")?.takeIf { it.exists() }?.path ?: "cmake"
+        val ninja = File(cmake).resolveSibling("ninja")
+        val java = System.getProperty("java.home")                // 找 jni.h 用：就用正在跑 Gradle 的这个 JDK
+        ops.exec { environment("JAVA_HOME", java); commandLine(listOf(cmake, "-S", source.get().asFile.path, "-B", out.get().asFile.path, "-DCMAKE_BUILD_TYPE=Release", "-DJAVA_HOME=$java") +
+            if (ninja.exists()) listOf("-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=$ninja") else emptyList()) }
+        ops.exec { commandLine(cmake, "--build", out.get().asFile.path, "--target", "ocam") }
+    }
+}
+tasks.register<OcamHostNative>("ocamHostNative") {
+    source.set(layout.projectDirectory.dir("src/ocam/cpp"))
+    out.set(layout.buildDirectory.dir("ocam/host"))
+    sdk.set(System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: "")
+}
+
+// 把 tools/models.py fetch 下载并核对过的两个模型放进安装包。没有模型就停：没有它们隐形水印做不了。
+abstract class OcamModels : DefaultTask() {
+    @get:InputFiles abstract val models: ConfigurableFileCollection
+    @get:OutputDirectory abstract val out: DirectoryProperty
+    @TaskAction fun copy() {
+        val to = out.get().asFile.resolve("models").apply { deleteRecursively(); mkdirs() }
+        models.forEach { check(it.exists()) { "缺 .local/models/${it.name}，先运行 python3 tools/models.py fetch" }; it.copyTo(to.resolve(it.name)) }
+    }
+}
+val ocamModels = tasks.register<OcamModels>("ocamModels") {
+    models.from(listOf("pixelseal-embed.fp16.onnx", "pixelseal-extract.fp16.onnx").map { rootProject.file(".local/models/$it") })
+}
+
+// 模拟器上的测试要用的样张和标准答案：testdata/golden/ 和 tools/vectors.json，放进测试包。
+abstract class OcamTestAssets : DefaultTask() {
+    @get:InputFiles abstract val files: ConfigurableFileCollection
+    @get:OutputDirectory abstract val out: DirectoryProperty
+    @TaskAction fun copy() {
+        val to = out.get().asFile.apply { deleteRecursively(); mkdirs() }
+        files.forEach { it.copyTo(to.resolve(it.name)) }
+    }
+}
+val ocamTestAssets = tasks.register<OcamTestAssets>("ocamTestAssets") {
+    files.from(rootProject.fileTree("testdata/golden"), rootProject.file("tools/vectors.json"))
+}
+androidComponents {
+    onVariants {
+        it.sources.assets?.addGeneratedSourceDirectory(ocamModels, OcamModels::out)
+        it.androidTest?.sources?.assets?.addGeneratedSourceDirectory(ocamTestAssets, OcamTestAssets::out)
+    }
 }

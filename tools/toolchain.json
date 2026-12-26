@@ -29,7 +29,9 @@
       "emulator": {"version": "37.3.10", "用途": "模拟器程序"},
       "system-images/android-37.0/google_apis/arm64-v8a": {"version": "8", "用途": "模拟器的系统镜像，Android 17"},
       "platforms/android-37.0": {"version": "2", "用途": "编译用的 Android 17 接口，上游的 compileSdk 是 37"},
-      "build-tools/37.0.0": {"version": "37.0.0", "用途": "aapt2、apksigner 等，上游的 buildToolsVersion"}
+      "build-tools/37.0.0": {"version": "37.0.0", "用途": "aapt2、apksigner 等，上游的 buildToolsVersion"},
+      "ndk/30.0.16248370": {"version": "30.0.16248370", "用途": "编译 libocam（app/src/ocam/cpp）的安卓版，上游的 ndkVersion"},
+      "cmake/3.22.1": {"version": "3.22.1", "用途": "编译 libocam：安卓版由 Gradle 调用，电脑版（单元测试用）由 ocamHostNative 任务调用"}
     },
     "按需": "编译时缺的 platforms、build-tools、ndk、cmake，Gradle 会自己装进 .local/android-sdk；装好以后把名字和版本补进 packages，以后就固定了。",
     "licenses": ["android-sdk-license", "android-sdk-arm-dbt-license"],

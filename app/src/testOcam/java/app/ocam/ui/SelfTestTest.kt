@@ -1,0 +1,91 @@
+package app.ocam.ui
+
+import app.ocam.Fixtures
+import app.ocam.TestPhotos
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 自检的逻辑和报告（F20-2）：报告里只有允许的那几项，搜不到私人信息。页面本身在模拟器上测。 */
+class SelfTestTest {
+    private val probe = object : Probe {
+        var heat = 0
+        override fun device() = mapOf("maker" to "TestMaker", "model" to "TestPhone", "android" to "17", "patch" to "2026-12-01")
+        override fun thermal() = heat
+        override fun memory() = intArrayOf(300, 40, 500)
+    }
+    private val sample = { i: Int -> TestPhotos.photo(100L + i, 1200, 1600, 1, quality = 95) }     // 太小的图水印读不出来：一块要有 256 个点上下
+    private fun run(first: Int = 2, then: Int = 3) = SelfTest(Fixtures.model, probe, sample).run(first, then)
+
+    /** 报告里允许出现的东西，一层一层写死。多一项就不过。 */
+    private val allowed = mapOf(
+        "" to setOf("report", "format", "device", "settings", "first", "consecutive", "summary", "not_yet"),
+        "device" to SelfTest.DEVICE_KEYS,
+        "settings" to setOf("strength", "cells", "threads", "model"),
+        "first[]" to setOf("steps_ms", "total_ms", "restore_ms", "read_ms", "restored_same", "mark_read", "input_bytes", "final_bytes", "thermal"),
+        "first[].steps_ms" to app.ocam.mark.Photo.STEPS.toSet(),
+        "consecutive" to setOf("total_ms", "thermal"),
+        "summary" to setOf("photos", "median_ms", "min_ms", "max_ms", "wrong", "thermal_start", "thermal_max", "peak_native_mb", "peak_java_mb", "peak_total_mb", "pass"))
+    private val textAllowed = setOf("report", "device", "settings.model", "not_yet[]")            // 只有这些地方可以是文字，别的都是数字或者对错
+
+    private fun walk(path: String, v: Any) {
+        when (v) {
+            is JSONObject -> {
+                val keys = v.keys().asSequence().toSet()
+                assertTrue("报告里多了东西：$path -> ${keys - allowed.getValue(path)}", allowed.getValue(path).containsAll(keys))
+                for (key in keys) walk(if (path.isEmpty()) key else "$path.$key", v.get(key))
+            }
+            is JSONArray -> for (i in 0 until v.length()) walk("$path[]", v.get(i))
+            is String -> assertTrue("这里不该有文字：$path = $v", path in textAllowed || path.startsWith("device."))
+            else -> assertTrue("$path 是 ${v.javaClass}", v is Number || v is Boolean)
+        }
+    }
+
+    @Test fun `自检跑得完，每张都能还原、能读水印，报告里只有允许的那几项`() {
+        var calls = 0
+        val json = SelfTest(Fixtures.model, probe, sample) { done, total, _ -> calls++; assertTrue(done <= total) }.run(2, 3)
+        walk("", json)
+        val s = json.getJSONObject("summary")
+        assertEquals(5, s.getInt("photos"))
+        assertEquals(json.getJSONArray("first").toString(), 0, s.getInt("wrong"))
+        assertTrue(s.getBoolean("pass"))
+        assertEquals(500, s.getInt("peak_total_mb"))
+        assertEquals(6, calls)
+        val first = json.getJSONArray("first")
+        assertEquals(2, first.length())
+        for (i in 0 until 2) first.getJSONObject(i).let {
+            assertTrue(it.getBoolean("restored_same") && it.getBoolean("mark_read"))
+            assertEquals(app.ocam.mark.Photo.STEPS.toSet(), it.getJSONObject("steps_ms").keys().asSequence().toSet())
+        }
+        assertEquals(3, json.getJSONObject("consecutive").getJSONArray("total_ms").length())
+        // 报告的文字里搜不到：恢复密钥、长串的十六进制或 base64（密钥、哈希）、15 位数字（IMEI）、经纬度、电脑上的路径
+        val text = json.toString(2)
+        for (bad in listOf("OCK1", "(?i)imei", "(?i)serial", "(?i)\\blat\\b|\\blon\\b|latitude|longitude", "[0-9a-fA-F]{32,}", "[A-Za-z0-9+/]{40,}={0,2}", "\\b\\d{15}\\b", "/Users/|/home/|/sdcard/"))
+            assertFalse("报告里有不该有的东西：$bad", Regex(bad).containsMatchIn(text))
+    }
+
+    @Test fun `热到降速就不算达标`() {
+        probe.heat = 3
+        try {
+            val s = run(1, 1).getJSONObject("summary")
+            assertEquals(3, s.getInt("thermal_max"))
+            assertFalse(s.getBoolean("pass"))
+        } finally {
+            probe.heat = 0
+        }
+    }
+
+    @Test fun `设备信息里多带一项，直接拒绝`() {
+        val nosy = object : Probe by probe { override fun device() = mapOf("model" to "X", "imei" to "000000000000000") }
+        try { SelfTest(Fixtures.model, nosy, sample).run(1, 0); throw AssertionError("应该拒绝") } catch (e: IllegalArgumentException) { /* 对 */ }
+    }
+
+    @Test fun `中途可以停`() {
+        lateinit var test: SelfTest
+        test = SelfTest(Fixtures.model, probe, sample) { done, _, _ -> if (done == 1) test.cancel() }
+        try { test.run(2, 3); throw AssertionError("应该停下") } catch (e: SelfTest.Cancelled) { /* 对 */ }
+    }
+}
