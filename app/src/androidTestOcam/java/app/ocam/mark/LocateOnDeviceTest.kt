@@ -158,6 +158,15 @@ class LocateOnDeviceTest {
         )) {
             try { bad(); throw AssertionError("该拒绝的没拒绝") } catch (e: IllegalArgumentException) { assertTrue(true) }
         }
+        val small = scene(3, 96, 96)
+        val jpg = jpeg(small, 90).also { small.recycle() }
+        Jpg(jpg).use { j ->                                             // 已经失效的图（后面又 decode 过）：拦下，不去读那块内存
+            j.decode(3, 1)
+            val old = j.pixels()
+            j.decode(3, 1)
+            try { Locate.features(old); throw AssertionError("失效的图还能用") } catch (e: IllegalStateException) { assertTrue(true) }
+            Locate.features(j.pixels()).close()
+        }
         Locate.features(p).use { f -> assertEquals(0, f.count); assertNull(Locate.homography(f, f)) }
     }
 

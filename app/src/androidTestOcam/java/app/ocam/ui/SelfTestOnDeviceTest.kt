@@ -12,6 +12,7 @@ import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -98,5 +99,82 @@ class SelfTestOnDeviceTest {
             second.onActivity { a -> assertTrue(a.findViewById<View>(R.id.ocam_selftest_start).isEnabled) }
         }
         first.close()
+    }
+
+    /** 复验时发现的：同时有两个自检页时，关掉后开的那个，不能把先开的那个的自检停掉，先开的那个也不能卡在旧的画面上。 */
+    @Test fun twoPages_closingOneKeepsTheRun_theOtherFollowsIt_andTheLastOneLeavingStopsIt() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        fun separate() = Intent(context, SelfTestActivity::class.java).putExtra(SelfTestActivity.EXTRA_QUICK, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        val a = inst.startActivitySync(separate()) as SelfTestActivity
+        inst.runOnMainSync { a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
+        assertTrue(SelfTestActivity.Run.running)
+        context.startActivity(Intent(context, SelfTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))       // 页面在最上面时再打开：回到同一页，不新开
+        Thread.sleep(1000)
+        inst.waitForIdleSync()
+        assertEquals(1, SelfTestActivity.Run.pages.get())
+        // 中间隔着别的页面时才开得出第二个（以后“安全”页和桌面图标并存就会这样）。这里用测试库自带的空白页垫在中间
+        context.startActivity(Intent().setClassName(inst.context.packageName, "androidx.test.core.app.InstrumentationActivityInvoker\$EmptyActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(1500)
+        inst.waitForIdleSync()
+        val b = inst.startActivitySync(separate()) as SelfTestActivity
+        assertNotSame(a, b)
+        assertEquals(2, SelfTestActivity.Run.pages.get())
+        Thread.sleep(1500)
+        inst.runOnMainSync { b.finish() }
+        Thread.sleep(1500)
+        inst.waitForIdleSync()
+        assertEquals(1, SelfTestActivity.Run.pages.get())
+        assertTrue("关掉后开的那一页，把先开的那一页的自检停掉了", SelfTestActivity.Run.running && !SelfTestActivity.Run.stopping)
+        context.startActivity(Intent(context, SelfTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))       // 回到先开的那一页
+        Thread.sleep(1000)
+        inst.waitForIdleSync()
+        assertEquals("再打开应该回到原来那一页，不是新开一个", 1, SelfTestActivity.Run.pages.get())
+        inst.runOnMainSync {
+            val button = a.findViewById<TextView>(R.id.ocam_selftest_start)
+            assertEquals(a.getString(R.string.ocam_selftest_stop), button.text.toString())
+            button.performClick()
+            assertEquals(a.getString(R.string.ocam_selftest_stopping), button.text.toString())
+        }
+        waitUntilStopped(60)
+        inst.runOnMainSync {                                            // 先开的那一页跟上了：不再显示“停下”
+            val button = a.findViewById<TextView>(R.id.ocam_selftest_start)
+            assertTrue(button.isEnabled)
+            assertEquals(a.getString(R.string.ocam_selftest_again), button.text.toString())
+            assertEquals(View.GONE, a.findViewById<View>(R.id.ocam_selftest_progress_card).visibility)
+        }
+        Thread.sleep(800)                                               // 过了“连点”的那一小段时间
+        inst.runOnMainSync { a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
+        assertTrue(SelfTestActivity.Run.running)
+        inst.runOnMainSync { a.finish() }                               // 最后一页离开：停
+        waitUntilStopped(60)
+        assertEquals(0, SelfTestActivity.Run.pages.get())
+    }
+
+    @Test fun tappingStartTwiceInARow_startsOnce_andDoesNotStop() {
+        val intent = Intent(context, SelfTestActivity::class.java).putExtra(SelfTestActivity.EXTRA_QUICK, true)
+        ActivityScenario.launch<SelfTestActivity>(intent).use { scenario ->
+            scenario.onActivity { a ->
+                val button = a.findViewById<TextView>(R.id.ocam_selftest_start)
+                button.performClick(); button.performClick()
+                assertTrue(SelfTestActivity.Run.running && !SelfTestActivity.Run.stopping)
+                assertEquals(a.getString(R.string.ocam_selftest_stop), button.text.toString())
+            }
+            Thread.sleep(800)
+            scenario.onActivity { a -> a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
+            waitUntilStopped(60)
+        }
+    }
+
+    @Test fun verdict_saysWhyItFailed() {
+        fun summary(wrong: Int, pass: Boolean, thermal: Int) = JSONObject().put("wrong", wrong).put("pass", pass).put("thermal_max", thermal)
+        ActivityScenario.launch(SelfTestActivity::class.java).use { scenario ->
+            scenario.onActivity { a ->
+                assertEquals(R.string.ocam_selftest_verdict_ok, a.verdict(summary(0, true, 0)))
+                assertEquals(R.string.ocam_selftest_verdict_wrong, a.verdict(summary(1, false, 0)))
+                assertEquals(R.string.ocam_selftest_verdict_no_thermal, a.verdict(summary(0, false, -1)))       // 读不到温控：不能说“达标”，也不说“太慢”
+                assertEquals(R.string.ocam_selftest_verdict_slow, a.verdict(summary(0, false, 4)))
+            }
+        }
     }
 }

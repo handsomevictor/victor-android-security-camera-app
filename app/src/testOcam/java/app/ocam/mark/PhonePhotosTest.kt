@@ -20,7 +20,7 @@ class PhonePhotosTest {
         println("手机原图：${photos.size} 张" + if (photos.isEmpty()) "。文件夹是空的，这一条没有测" else "")
         assumeTrue("testdata/phone/ 里还没有照片", photos.isNotEmpty())
         assertTrue("F5-1 要 30 张，现在只有 ${photos.size} 张", photos.size >= 30)
-        val ct = Mark128.pack(k, Mark128.EPOCH + 1234, 31.2304, 121.4737, 1, 77)
+        val ct = Mark128.pack(k, Mark128.EPOCH + 1234, 48.8584, 2.2945, 1, 77)
         for ((i, f) in photos.withIndex()) {
             val jpg = f.readBytes()
             val real = i < 3

@@ -2,6 +2,8 @@ package app.ocam.ui
 
 import app.ocam.crypto.Keys
 import app.ocam.mark.Lap
+import app.ocam.mark.Embedder
+import app.ocam.mark.Extractor
 import app.ocam.mark.Mark128
 import app.ocam.mark.Model
 import app.ocam.mark.Photo
@@ -24,8 +26,13 @@ interface Probe {
     fun memory(): IntArray
 }
 
-class SelfTest(private val model: Model, private val probe: Probe, private val sample: (Int) -> ByteArray, private val progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) {
+class SelfTest(embed: Embedder, private val extract: Extractor, private val probe: Probe, private val sample: (Int) -> ByteArray, private val progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) {
+    constructor(model: Model, probe: Probe, sample: (Int) -> ByteArray, progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) : this(model.embedder, model.extractor, probe, sample, progress)
+
     @Volatile private var stop = false
+
+    /** 写入网络外面包一层：16 块之间每一块都看一眼要不要停。时间几乎都花在这 16 块上，所以点了“停下”不用等整张处理完。 */
+    private val embedder = Embedder { y, m -> if (stop) throw Cancelled(); embed.embed(y, m) }
 
     /** 让正在跑的自检尽快停下。 */
     fun cancel() { stop = true }
@@ -58,14 +65,14 @@ class SelfTest(private val model: Model, private val probe: Probe, private val s
                 val steps = JSONObject()
                 var t = System.nanoTime()
                 val t0 = t
-                val lap = Lap { name -> if (stop) throw Cancelled(); val now = System.nanoTime(); steps.put(name, (now - t) / 1_000_000); t = now }      // 每一步之间都能停，不用等整张处理完
-                val out = Photo.protect(jpg, k, Mark128.pack(k, Mark128.EPOCH + i, null, null, 0, i), emptyMap(), model.embedder, lap = lap)
+                val lap = Lap { name -> val now = System.nanoTime(); steps.put(name, (now - t) / 1_000_000); t = now }
+                val out = Photo.protect(jpg, k, Mark128.pack(k, Mark128.EPOCH + i, null, null, 0, i), emptyMap(), embedder, lap = lap)
                 val total = (System.nanoTime() - t0) / 1_000_000
                 t = System.nanoTime()
                 val back = Photo.restore(out.final, k)
                 val restoreMs = (System.nanoTime() - t) / 1_000_000
                 t = System.nanoTime()
-                val mark = Photo.read(out.final, k, model.extractor)
+                val mark = Photo.read(out.final, k, extract)
                 val readMs = (System.nanoTime() - t) / 1_000_000
                 val good = back.same && back.original.contentEquals(out.original) && mark?.no == i
                 if (!good) wrong++
@@ -80,7 +87,7 @@ class SelfTest(private val model: Model, private val probe: Probe, private val s
             for (i in 0 until then) {
                 if (stop) throw Cancelled()
                 val t0 = System.nanoTime()
-                Photo.protect(photos[i % first], k, Mark128.pack(k, Mark128.EPOCH + first + i, null, null, 0, first + i), emptyMap(), model.embedder, lap = { if (stop) throw Cancelled() })
+                Photo.protect(photos[i % first], k, Mark128.pack(k, Mark128.EPOCH + first + i, null, null, 0, first + i), emptyMap(), embedder)
                 val total = (System.nanoTime() - t0) / 1_000_000
                 val th = probe.thermal()
                 hottest = maxOf(hottest, th)

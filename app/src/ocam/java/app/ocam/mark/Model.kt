@@ -56,7 +56,7 @@ class Model(private val embed: () -> ByteBuffer, private val extract: () -> Byte
     companion object {
         /** 从安装包里取模型。文件在包里不压缩，所以能直接映射进来，不占 Java 的内存。 */
         fun open(assets: AssetManager): Model {
-            val map = { name: String -> assets.openFd("models/$name").use { fd -> FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) as ByteBuffer } }
+            val map = { name: String -> assets.openFd("models/$name").use { fd -> FileInputStream(fd.fileDescriptor).use { it.channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) as ByteBuffer } } }       // 映射好了就可以把流关掉，映射还在
             return Model({ map(EMBED) }, { map(EXTRACT) })
         }
 

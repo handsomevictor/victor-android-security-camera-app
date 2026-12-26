@@ -1,5 +1,6 @@
 package app.ocam.ui
 
+import app.ocam.mark.Embedder
 import app.ocam.Fixtures
 import app.ocam.TestPhotos
 import org.json.JSONArray
@@ -76,6 +77,26 @@ class SelfTestTest {
         } finally {
             probe.heat = 0
         }
+    }
+
+    @Test fun `温控读不到就不算达标`() {
+        probe.heat = -1
+        try {
+            val s = run(1, 1).getJSONObject("summary")
+            assertEquals(-1, s.getInt("thermal_max"))
+            assertFalse(s.getBoolean("pass"))
+        } finally {
+            probe.heat = 0
+        }
+    }
+
+    @Test fun `点了停下，下一块就不再过网络，不用等整张处理完`() {
+        lateinit var test: SelfTest
+        var blocks = 0
+        val counting = Embedder { y, m -> blocks++; if (blocks == 3) test.cancel(); Fixtures.model.embedder.embed(y, m) }
+        test = SelfTest(counting, Fixtures.model.extractor, probe, sample)
+        try { test.run(1, 0); throw AssertionError("应该停下") } catch (e: SelfTest.Cancelled) { /* 对 */ }
+        assertEquals(3, blocks)                                         // 一张有 16 块
     }
 
     @Test fun `设备信息里多带一项，直接拒绝`() {

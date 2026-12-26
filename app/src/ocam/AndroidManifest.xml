@@ -32,6 +32,7 @@
             android:name="app.ocam.ui.SelfTestActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
+            android:launchMode="singleTop"
             android:label="@string/ocam_selftest_title"
             android:theme="@style/Theme.Ocam.List" />
 

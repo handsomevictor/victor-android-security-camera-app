@@ -9,6 +9,7 @@ import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
@@ -49,6 +50,7 @@ class SelfTestActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        Run.pages.incrementAndGet(); counted = true
         ui = OcamSelftestBinding.inflate(layoutInflater)
         setContentView(ui.root)
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -58,23 +60,50 @@ class SelfTestActivity : AppCompatActivity() {
             v.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
             insets
         }
-        ui.ocamSelftestStart.setOnClickListener { if (Run.running) { Run.cancel(); show() } else start() }       // 按下就有反应：马上变成“正在停下”
+        ui.ocamSelftestStart.setOnClickListener {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastTap < 700) return@setOnClickListener         // 连点两下不能变成“开了又停”
+            lastTap = now
+            if (Run.running) { Run.cancel(); show() } else start()      // 按下就有反应：马上变成“正在停下”
+        }
         ui.ocamSelftestSave.setOnClickListener { Run.report?.let { saver.launch(it.name) } }
-        Run.listener = listener
         show()
         if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_START, false) && state == null && !Run.running) start()
     }
 
-    /** 这一页自己的监听。离开时只摘自己的：按返回再马上打开，旧页面的 onDestroy 比新页面的 onCreate 晚，不能把新页面的摘掉。 */
+    /**
+     * 这一页自己的监听。同一时间可能不止一个页面（桌面图标点两次、从别处再进来），所以监听是一组，各管各的：
+     * 看得见的时候挂上并刷新一次，看不见就摘掉。
+     */
     private val listener: () -> Unit = { main.post { if (!isDestroyed) show() } }
+    private var lastTap = 0L
+    private var counted = false                                         // 这一页算没算进 Run.pages
+
+    /** 这一页不在了。最后一页离开才叫停：不能把别的页面开的那一轮停掉。 */
+    private fun leave(stop: Boolean) {
+        if (!counted) return
+        counted = false
+        if (Run.pages.decrementAndGet() == 0 && stop) Run.cancel()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Run.listeners += listener
+        show()                                                          // 回到前台时状态可能早就变了
+    }
 
     override fun onPause() {
-        if (isFinishing) Run.cancel()                                   // 离开这一页就停；只是重建、切到后台不停。放在 onPause：它一定比下一个页面的 onCreate 早
+        if (isFinishing) leave(stop = true)                             // 按返回离开。放在 onPause：它一定比下一个页面的 onCreate 早
         super.onPause()
     }
 
+    override fun onStop() {
+        Run.listeners -= listener
+        super.onStop()
+    }
+
     override fun onDestroy() {
-        if (Run.listener === listener) Run.listener = null
+        leave(stop = isFinishing)                                       // 只是重建（比如切深浅色）不停
         super.onDestroy()
     }
 
@@ -115,8 +144,7 @@ class SelfTestActivity : AppCompatActivity() {
                 getString(R.string.ocam_selftest_result_memory) to getString(R.string.ocam_selftest_result_memory_value, s.getInt("peak_total_mb")),
                 getString(R.string.ocam_selftest_result_check) to if (wrong == 0) getString(R.string.ocam_selftest_result_check_ok, Run.result!!.getJSONArray("first").length())
                 else getString(R.string.ocam_selftest_result_check_bad, Run.result!!.getJSONArray("first").length(), wrong))
-            ui.ocamSelftestVerdict.setText(if (wrong > 0) R.string.ocam_selftest_verdict_wrong else if (s.getBoolean("pass")) R.string.ocam_selftest_verdict_ok
-                else if (s.getInt("thermal_max") < 0) R.string.ocam_selftest_verdict_no_thermal else R.string.ocam_selftest_verdict_slow)
+            ui.ocamSelftestVerdict.setText(verdict(s))
             ui.ocamSelftestVerdict.setTextColor(getColor(if (s.getBoolean("pass")) R.color.ocam_text else R.color.ocam_warning))
             ui.ocamSelftestPath.text = Run.report?.let { getString(R.string.ocam_selftest_report_at, it.name) }
         } else if (Run.error != null) {
@@ -137,6 +165,13 @@ class SelfTestActivity : AppCompatActivity() {
 
     private fun seconds(ms: Long) = String.format(Locale.US, "%.1f", ms / 1000.0)
 
+    /** 结论是哪一句。s 是报告里的 summary。 */
+    internal fun verdict(s: JSONObject): Int =
+        if (s.getInt("wrong") > 0) R.string.ocam_selftest_verdict_wrong
+        else if (s.getBoolean("pass")) R.string.ocam_selftest_verdict_ok
+        else if (s.getInt("thermal_max") < 0) R.string.ocam_selftest_verdict_no_thermal
+        else R.string.ocam_selftest_verdict_slow
+
     /** 正在跑的那一次。整个 App 里同一时间只有一次。 */
     object Run {
         @Volatile var running = false; private set
@@ -147,7 +182,9 @@ class SelfTestActivity : AppCompatActivity() {
         @Volatile var result: JSONObject? = null; private set
         @Volatile var report: File? = null; private set
         @Volatile var error: String? = null; private set
-        @Volatile var listener: (() -> Unit)? = null
+        val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+        val pages = java.util.concurrent.atomic.AtomicInteger()        // 现在有几个自检页（没关掉的）
+        private fun changed() = listeners.forEach { it() }
         private var test: SelfTest? = null
 
         @Synchronized fun cancel() {
@@ -162,7 +199,7 @@ class SelfTestActivity : AppCompatActivity() {
             Thread({
                 try {
                     Model.open(app.assets).use { model ->
-                        val t = SelfTest(model, probe(app), { samplePhoto(it.toLong(), size.first, size.second) }) { d, n, ms -> done = d; total = n; lastMs = ms; listener?.invoke() }
+                        val t = SelfTest(model, probe(app), { samplePhoto(it.toLong(), size.first, size.second) }) { d, n, ms -> done = d; total = n; lastMs = ms; changed() }
                         synchronized(this) { test = t; if (stopping) t.cancel() }           // 还在装模型的时候就叫停了
                         val json = t.run(count.first, count.second)
                         val dir = File(app.getExternalFilesDir(null), "reports").apply { mkdirs() }
@@ -176,7 +213,7 @@ class SelfTestActivity : AppCompatActivity() {
                     error = app.getString(R.string.ocam_selftest_failed, e.javaClass.simpleName + (e.message?.let { "：$it" } ?: ""))
                 } finally {
                     synchronized(this) { test = null; running = false; stopping = false }
-                    listener?.invoke()
+                    changed()
                 }
             }, "ocam-selftest").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
         }

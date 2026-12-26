@@ -12,6 +12,7 @@
 
 extern "C" {
 #include <jpeglib.h>
+#include <jerror.h>
 }
 
 namespace ocam {
@@ -193,20 +194,64 @@ Info jpg_info(const Jpg* j) {
     return i;
 }
 
+namespace {
+
+// 写 JPEG 时的输出。不用库里的 jpeg_mem_dest：它扩容时会释放旧的那块内存，却要到正常结束才把新地址告诉我们，
+// 中途出错的话我们手里的地址已经失效，再释放一次就是重复释放。这里直接写进一个 vector。
+struct Sink {
+    jpeg_destination_mgr pub{};
+    std::vector<uint8_t> out;
+};
+
+void sink_fail(j_compress_ptr c) {
+    c->err->msg_code = JERR_OUT_OF_MEMORY;
+    c->err->msg_parm.i[0] = 0;
+    c->err->error_exit(reinterpret_cast<j_common_ptr>(c));     // 跳回 guarded，不会回来
+}
+
+bool sink_resize(Sink* s, size_t n) {                // C++ 的异常不能穿过 libjpeg 的 C 代码，在这里接住
+    try { s->out.resize(n); return true; } catch (...) { return false; }
+}
+
+void sink_init(j_compress_ptr c) {
+    Sink* s = reinterpret_cast<Sink*>(c->dest);
+    if (!sink_resize(s, 1 << 16)) sink_fail(c);
+    s->pub.next_output_byte = s->out.data();
+    s->pub.free_in_buffer = s->out.size();
+}
+
+boolean sink_more(j_compress_ptr c) {                // 库在缓冲区写满时调用：整块都算写了，再翻一倍
+    Sink* s = reinterpret_cast<Sink*>(c->dest);
+    const size_t old = s->out.size();
+    if (old > kMaxJpegBytes || !sink_resize(s, old * 2)) sink_fail(c);
+    s->pub.next_output_byte = s->out.data() + old;
+    s->pub.free_in_buffer = old;
+    return TRUE;
+}
+
+void sink_done(j_compress_ptr c) {
+    Sink* s = reinterpret_cast<Sink*>(c->dest);
+    s->out.resize(s->out.size() - s->pub.free_in_buffer);
+}
+
+}  // namespace
+
 std::vector<uint8_t> jpg_write(Jpg* j) {
     // 和 jpeglib 的 write_dct 做同样的事：照抄原文件的参数，标准的哈夫曼表，不是渐进式；分量的编号改成 0、1、2。
     // 不写 JFIF 和 Adobe 段：ocam_ref.write_jpg 反正会把所有 APP 段去掉。
     jpeg_compress_struct c{};
     Err err;
     setup(&err);
-    unsigned char* buf = nullptr;
-    unsigned long size = 0;
+    const std::unique_ptr<Sink> sink(new Sink());   // 放在堆上：longjmp 回来以后还要用，不能是可能留在寄存器里的局部变量
+    sink->pub.init_destination = sink_init;
+    sink->pub.empty_output_buffer = sink_more;
+    sink->pub.term_destination = sink_done;
     volatile bool created = false;                  // longjmp 回来以后还要读它，不是 volatile 的话值不确定
     const bool ok = guarded(&err, [&] {
         c.err = &err.pub;
         jpeg_create_compress(&c);
         created = true;
-        jpeg_mem_dest(&c, &buf, &size);
+        c.dest = &sink->pub;
         jpeg_copy_critical_parameters(&j->d, &c);
         for (int i = 0; i < c.num_components; i++) c.comp_info[i].component_id = i;
         c.write_JFIF_header = FALSE;
@@ -215,9 +260,8 @@ std::vector<uint8_t> jpg_write(Jpg* j) {
         jpeg_finish_compress(&c);
     });
     if (created) jpeg_destroy_compress(&c);
-    std::unique_ptr<unsigned char, void (*)(void*)> hold(buf, free);
-    if (!ok || buf == nullptr) throw Error{true, ok ? "写不出 JPEG" : err.msg};
-    return std::vector<uint8_t>(buf, buf + size);
+    if (!ok || sink->out.empty()) throw Error{true, ok ? "写不出 JPEG" : err.msg};
+    return std::move(sink->out);
 }
 
 void jpg_decode(Jpg* j, int channels, int o) {

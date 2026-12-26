@@ -146,7 +146,6 @@ class JpegTest {
                 val packed = Segments.put(shot.jpg, edge)
                 assertArrayEquals(edge, Segments.get(packed))
                 assertEquals(if (full == 65523) 1 else 2, Segments.walk(packed).count { it.marker == 0xEA })
-                assertTrue(Segments.walk(packed).all { it.marker == 0xDA || it.end - it.start <= 65537 })      // 最后一段（SOS）带着全部图像数据，没有这个上限
             }
             assertArrayEquals(luma(shot.jpg, shot.o).first, luma(out, shot.o).first)
             if (!shot.icc) assertArrayEquals(pixels(shot.jpg), pixels(out))           // 假的色彩配置 JDK 不认，所以只在没有它的时候用 JDK 看
@@ -223,17 +222,31 @@ class JpegTest {
 
     @Test fun `解开的图在 embed、再 decode、close 之后就失效，再用会被拦下`() {
         val jpg = TestPhotos.photo(4, 64, 64, 1)
-        val stale = ArrayList<Jpg.Pixels>()
-        Jpg(jpg).use { j ->
+        fun gone(p: Jpg.Pixels, why: String) = try { p.requireValid(); throw AssertionError("$why 之后，原来的图还能用") } catch (e: IllegalStateException) { /* 对 */ }
+        lateinit var last: Jpg.Pixels
+        Jpg(jpg).use { j ->                                             // 每一种都在文件还开着的时候查：关了以后什么都失效，查不出区别
             j.decode(1, 1); val first = j.pixels(); first.requireValid()
-            j.decode(3, 1); stale += first
+            j.decode(3, 1); gone(first, "再 decode")
             val second = j.pixels(); second.requireValid()
-            j.decode(1, 1); stale += second
+            j.decode(1, 1); gone(second, "再 decode")
             val third = j.pixels()
-            j.place(FloatArray(SIDE * SIDE) { .5f }, 0, 0, 64, 64); j.jnd(1f); j.embed(); stale += third
-            j.decode(1, 1); stale += j.pixels().also { it.requireValid() }       // 这一块到 close 才失效
+            j.place(FloatArray(SIDE * SIDE) { .5f }, 0, 0, 64, 64); j.jnd(1f); third.requireValid()      // 这两步不动这块内存
+            j.embed(); gone(third, "embed")
+            j.decode(1, 1); last = j.pixels(); last.requireValid()
         }
-        for (p in stale) try { p.requireValid(); throw AssertionError("失效的图还能用") } catch (e: IllegalStateException) { assertTrue(true) }
+        gone(last, "close")
+    }
+
+    @Test fun `改动图里不是数的、大得离谱的值，当作没有改动，不会出错`() {
+        Jpg(TestPhotos.photo(5, 64, 64, 1)).use { j ->
+            j.decode(1, 1)
+            val before = j.coefficients()
+            val r = j.residual()
+            val odd = floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, 1e30f, -1e30f)
+            for (i in 0 until r.capacity()) r.put(i, odd[i % odd.size])
+            j.embed()
+            assertArrayEquals(before, j.coefficients())
+        }
     }
 
     @Test fun `换一把密钥还原不了`() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """测试自己也要考：把手机端的 Kotlin 和 C++ 故意改坏，每一处都必须有单元测试变红（PLAN.md 7.6）。
 
-  python3 tools/mutate_kt.py          全部试一遍，约 8 分钟
+  python3 tools/mutate_kt.py          全部试一遍，约 9 分钟
   python3 tools/mutate_kt.py 3 9      只试第 3 和第 9 处
 
 改法照 tools/test_ref.py 的 MUTANTS，一处对一处；参考代码里还没轮到手机端做的（写字、签名）先不列。
@@ -18,9 +18,11 @@ SRC = "app/src/ocam/"
 KEYS, BOX = SRC + "java/app/ocam/crypto/Keys.kt", SRC + "java/app/ocam/crypto/Lockbox.kt"
 MARK, BCH, SEG = SRC + "java/app/ocam/mark/Mark128.kt", SRC + "java/app/ocam/mark/Bch.kt", SRC + "java/app/ocam/mark/Segments.kt"
 JPEG, PHOTO = SRC + "cpp/ocam_jpeg.cpp", SRC + "java/app/ocam/mark/Photo.kt"
+JPG, SELF = SRC + "java/app/ocam/mark/Jpg.kt", SRC + "java/app/ocam/ui/SelfTest.kt"
 RESULTS = "app/build/test-results/testOcamDebugUnitTest"
 
-# 名字，文件，原来的写法，改坏的写法，跑哪些测试，该由哪个测试类发现（别的类碰巧变红不算）
+# 名字，文件，原来的写法，改坏的写法，跑哪些测试，该由谁发现（别的测试碰巧变红不算）。
+# “该由谁发现”一项一项用空格隔开：写 类名，或者 类名#测试名里的几个字（测试名里有空格的话，挑没有空格的一段）
 MUTANTS = [
     ("恢复密钥不查校验", KEYS, 'return if (of(rk).substring(5).replace("-", "") == s) rk else null', "return rk", "app.ocam.crypto.*", "KeysTest"),
     ("不认写成 O 的 0", KEYS, ".replace('O', '0')", "", "app.ocam.crypto.*", "KeysTest"),
@@ -31,14 +33,17 @@ MUTANTS = [
     ("锁盒不补齐长度", BOX, "json.copyOf(json.size + (1024 - json.size % 1024) % 1024)", "json.copyOf(json.size)", "app.ocam.crypto.*", "LockboxTest"),
     ("承诺里漏了长度", BOX, "ByteBuffer.allocate(4).putInt(value.size).array(), value)", "ByteArray(0), value)", "app.ocam.crypto.*", "LockboxTest"),
     ("锁盒的第二个长度不核对", BOX, "if (m < 16 || 28L + n + m != blob.size.toLong())", "if (m < 16 || 28L + n + m > blob.size.toLong())", "app.ocam.crypto.*", "LockboxTest"),
-    ("段长多 1", SEG, "private const val PART = 65533 - 6 - 4", "private const val PART = 65534 - 6 - 4", "app.ocam.mark.JpegTest", "JpegTest"),
-    ("锁盒的段缺了也不管", SEG, "if (parts.size != maxOf(count, 0))", "if (false)", "app.ocam.mark.JpegTest", "JpegTest"),
+    ("段长多 1", SEG, "private const val PART = 65533 - 6 - 4", "private const val PART = 65534 - 6 - 4", "app.ocam.mark.JpegTest", "JpegTest#随便多长的数据"),
+    ("锁盒的段缺了也不管", SEG, "if (parts.size != maxOf(count, 0))", "if (false)", "app.ocam.mark.JpegTest", "JpegTest#少一段"),
     ("不认垫了 FF 的标记", SEG, "while (u8(b, p + 1) == 0xFF) p++", "", "app.ocam.mark.*", "JpegTest GoldenTest"),
     ("方向 7 转错", JPEG, "{0, 0, 0, 2, 2, 1, 3, 3, 1}", "{0, 0, 0, 2, 2, 1, 3, 1, 1}", "app.ocam.mark.*", "JpegTest GoldenTest"),
     ("超出范围也照改", JPEG, "if (c1 > 1023 || c1 < -1023) e = 0;", "if (false) e = 0;", "app.ocam.mark.JpegTest", "JpegTest"),
-    ("还原以后不核对原图的哈希", PHOTO, "sha256(out).hex() == want)", "true)", "app.ocam.mark.JpegTest", "JpegTest"),
-    ("不完整的照片也照样处理", PHOTO, 'if (j.warnings > 0) throw IOException("照片文件不完整")', "", "app.ocam.mark.JpegTest", "JpegTest"),
+    ("还原以后不核对原图的哈希", PHOTO, "sha256(out).hex() == want)", "true)", "app.ocam.mark.JpegTest", "JpegTest#搬到另一张照片上"),
+    ("不完整的照片也照样处理", PHOTO, 'if (j.warnings > 0) throw IOException("照片文件不完整")', "", "app.ocam.mark.JpegTest", "JpegTest#截断的照片"),
     ("补丁的大数标记差 1", JPEG, "(e > 127 || e < -127)", "(e > 128 || e < -128)", "app.ocam.mark.JpegTest", "JpegTest"),
+    ("失效的图照样给用", JPG, "h != 0L && epoch == mine", "h != 0L", "app.ocam.mark.JpegTest", "JpegTest#就失效"),
+    ("温控读不到也算达标", SELF, "hottest in 0 until SEVERE", "hottest < SEVERE", "app.ocam.ui.*", "SelfTestTest#温控读不到"),
+    ("点了停下还把 16 块跑完", SELF, "if (stop) throw Cancelled(); embed.embed(y, m)", "embed.embed(y, m)", "app.ocam.ui.*", "SelfTestTest#下一块就不再过网络"),
 ]
 
 
@@ -69,7 +74,7 @@ def main(which):
         try:
             f.write_text(good.replace(old, new), encoding="utf-8")
             code, failed, out = gradle(tests)
-            by = [(c, t) for c, t in red() if c in who.split()] if failed else []
+            by = [(c, t) for c, t in red() if any(c == w.split("#")[0] and w.partition("#")[2] in t for w in who.split())] if failed else []
         finally:
             f.write_text(good, encoding="utf-8")
         if code != 0 and by:
