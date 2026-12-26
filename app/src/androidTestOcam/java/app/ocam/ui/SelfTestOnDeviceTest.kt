@@ -45,7 +45,7 @@ class SelfTestOnDeviceTest {
             }
             while (SelfTestActivity.Run.running && !SelfTestActivity.Run.drawn) Thread.sleep(20)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            scenario.onActivity { a ->                                  // 样张画完，开始处理第 1 张：字要跟着换，不能一直写“正在画样张”
+            scenario.onActivity { a ->                                  // 样张画完，开始处理第 1 张：字要跟着换，不能一直写“正在准备”
                 if (SelfTestActivity.Run.done == 0) assertEquals(a.getString(R.string.ocam_selftest_progress, 1, 5), a.findViewById<TextView>(R.id.ocam_selftest_progress_text).text.toString())
             }
             val deadline = System.currentTimeMillis() + 10 * 60_000
@@ -210,6 +210,26 @@ class SelfTestOnDeviceTest {
             Thread.sleep(800)
             scenario.onActivity { a -> a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
             waitUntilStopped(60)
+        }
+    }
+
+    @Test fun drawingASample_stopsAtTheNextRow_whenToldTo() {
+        var asked = 0
+        try {
+            SelfTestActivity.Run.samplePhoto(1, 4080, 3060) { ++asked > 100 }      // 画到第 101 行时叫停
+            throw AssertionError("应该停下")
+        } catch (e: SelfTest.Cancelled) { /* 对 */ }
+        assertEquals("叫停以后还在画", 101, asked)
+        assertTrue(SelfTestActivity.Run.samplePhoto(1, 64, 48).size > 100)          // 不叫停就画完
+    }
+
+    @Test fun stoppingWhileASampleIsBeingDrawn_doesNotWaitForTheWholeSample() {
+        ActivityScenario.launch(SelfTestActivity::class.java).use { scenario ->
+            scenario.onActivity { a -> a.findViewById<View>(R.id.ocam_selftest_start).performClick() }
+            while (SelfTestActivity.Run.running && SelfTestActivity.Run.sampleRows == 0) Thread.sleep(5)
+            SelfTestActivity.Run.cancel()                               // 第 1 张样张刚开始画
+            waitUntilStopped(60)
+            assertTrue("点了停下，这张样张还是画完了：${SelfTestActivity.Run.sampleRows} 行", SelfTestActivity.Run.sampleRows in 1 until 3060)      // 一张样张 3060 行
         }
     }
 

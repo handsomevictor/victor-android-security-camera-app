@@ -8,7 +8,7 @@
     <string name="ocam_selftest_stopping">正在停下…</string>
     <string name="ocam_selftest_again">再跑一次</string>
     <string name="ocam_selftest_save">把报告存到别处</string>
-    <string name="ocam_selftest_preparing">正在画样张</string>
+    <string name="ocam_selftest_preparing">正在准备</string>
     <string name="ocam_selftest_progress">第 %1$d 张，共 %2$d 张</string>
     <string name="ocam_selftest_last">上一张用了 %1$s 秒</string>
     <string name="ocam_selftest_stopped">已经停下，没有生成报告。</string>

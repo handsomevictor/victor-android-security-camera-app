@@ -26,8 +26,11 @@ interface Probe {
     fun memory(): IntArray
 }
 
-class SelfTest(embed: Embedder, extract: Extractor, private val probe: Probe, private val sample: (Int) -> ByteArray, private val progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) {
-    constructor(model: Model, probe: Probe, sample: (Int) -> ByteArray, progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) : this(model.embedder, model.extractor, probe, sample, progress)
+/** clock 返回纳秒，只有测试才换：用假的钟，结论就不看跑测试的那台电脑快不快。 */
+class SelfTest(embed: Embedder, extract: Extractor, private val probe: Probe, private val sample: (Int) -> ByteArray, private val clock: () -> Long = System::nanoTime,
+               private val progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) {
+    constructor(model: Model, probe: Probe, sample: (Int) -> ByteArray, clock: () -> Long = System::nanoTime, progress: (done: Int, total: Int, lastMs: Long) -> Unit = { _, _, _ -> }) :
+        this(model.embedder, model.extractor, probe, sample, clock, progress)
 
     @Volatile private var stop = false
 
@@ -64,18 +67,17 @@ class SelfTest(embed: Embedder, extract: Extractor, private val probe: Probe, pr
                 if (stop) throw Cancelled()
                 val jpg = photos[i]
                 val steps = JSONObject()
-                var t = System.nanoTime()
+                var t = clock()
                 val t0 = t
-                val lap = Lap { name -> val now = System.nanoTime(); steps.put(name, (now - t) / 1_000_000); t = now }
+                val lap = Lap { name -> val now = clock(); steps.put(name, (now - t) / 1_000_000); t = now }
                 val out = Photo.protect(jpg, k, Mark128.pack(k, Mark128.EPOCH + i, null, null, 0, i), emptyMap(), embedder, lap = lap)
-                val total = (System.nanoTime() - t0) / 1_000_000
-                if (stop) throw Cancelled()
-                t = System.nanoTime()
+                val total = (clock() - t0) / 1_000_000
+                t = clock()
                 val back = Photo.restore(out.final, k)
-                val restoreMs = (System.nanoTime() - t) / 1_000_000
-                t = System.nanoTime()
+                val restoreMs = (clock() - t) / 1_000_000
+                t = clock()
                 val mark = Photo.read(out.final, k, extractor)
-                val readMs = (System.nanoTime() - t) / 1_000_000
+                val readMs = (clock() - t) / 1_000_000
                 val good = back.same && back.original.contentEquals(out.original) && mark?.no == i
                 if (!good) wrong++
                 all += total
@@ -88,9 +90,9 @@ class SelfTest(embed: Embedder, extract: Extractor, private val probe: Probe, pr
             var hottest = maxOf(startThermal, probe.thermal())
             for (i in 0 until then) {
                 if (stop) throw Cancelled()
-                val t0 = System.nanoTime()
+                val t0 = clock()
                 Photo.protect(photos[i % first], k, Mark128.pack(k, Mark128.EPOCH + first + i, null, null, 0, first + i), emptyMap(), embedder)
-                val total = (System.nanoTime() - t0) / 1_000_000
+                val total = (clock() - t0) / 1_000_000
                 val th = probe.thermal()
                 hottest = maxOf(hottest, th)
                 all += total; run.put(total); heat.put(th)

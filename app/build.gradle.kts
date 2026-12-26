@@ -142,7 +142,10 @@ android {
     testOptions { unitTests.all { test ->
         if (test.name.contains("Ocam")) {
             test.dependsOn("ocamHostNative")
-            test.inputs.dir(layout.projectDirectory.dir("src/ocam/cpp")).withPropertyName("ocamCpp").withPathSensitivity(PathSensitivity.RELATIVE)   // 只改了 C++ 也要重跑，不能算“没变”
+            // 测试运行时还读这些：只改了它们也要重跑，不能算“没变”
+            test.inputs.dir(layout.projectDirectory.dir("src/ocam/cpp")).withPropertyName("ocamCpp").withPathSensitivity(PathSensitivity.RELATIVE)
+            test.inputs.files(rootProject.file("tools/vectors.json"), rootProject.file("tools/sign_demo.py"), rootProject.fileTree("testdata/golden"), rootProject.fileTree("testdata/phone"), rootProject.fileTree(".local/models"))
+                .withPropertyName("ocamAnswers").withPathSensitivity(PathSensitivity.RELATIVE)
             test.systemProperty("java.library.path", layout.buildDirectory.dir("ocam/host").get().asFile.path)   // 单元测试在电脑上跑，用电脑版的 libocam
             test.systemProperty("ocam.root", rootProject.projectDir.path)
             test.systemProperty("java.awt.headless", "true")       // 测试里用 ImageIO 画样张，不许它在桌面上弹图标

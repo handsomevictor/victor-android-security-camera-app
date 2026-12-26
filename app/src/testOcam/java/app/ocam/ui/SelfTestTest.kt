@@ -20,7 +20,9 @@ class SelfTestTest {
         override fun memory() = intArrayOf(300, 40, 500)
     }
     private val sample = { i: Int -> TestPhotos.photo(100L + i, 1200, 1600, 1, quality = 95) }     // 太小的图水印读不出来：一块要有 256 个点上下
-    private fun run(first: Int = 2, then: Int = 3) = SelfTest(Fixtures.model, probe, sample).run(first, then)
+    /** 假的钟：每问一次走 stepMs 毫秒。达不达标就不看这台电脑当时忙不忙。 */
+    private fun fakeClock(stepMs: Long): () -> Long { var t = 0L; return { t += stepMs * 1_000_000; t } }
+    private fun run(first: Int = 2, then: Int = 3, stepMs: Long = 1) = SelfTest(Fixtures.model, probe, sample, clock = fakeClock(stepMs)).run(first, then)
 
     /** 报告里允许出现的东西，一层一层写死。多一项就不过。 */
     private val allowed = mapOf(
@@ -48,7 +50,7 @@ class SelfTestTest {
 
     @Test fun `自检跑得完，每张都能还原、能读水印，报告里只有允许的那几项`() {
         var calls = 0
-        val json = SelfTest(Fixtures.model, probe, sample) { done, total, _ -> calls++; assertTrue(done <= total) }.run(2, 3)
+        val json = SelfTest(Fixtures.model, probe, sample, fakeClock(1)) { done, total, _ -> calls++; assertTrue(done <= total) }.run(2, 3)
         walk("", json)
         val s = json.getJSONObject("summary")
         assertEquals(5, s.getInt("photos"))
@@ -67,6 +69,17 @@ class SelfTestTest {
         val text = json.toString(2)
         for (bad in listOf("OCK1", "(?i)imei", "(?i)serial", "(?i)\\blat\\b|\\blon\\b|latitude|longitude", "[0-9a-fA-F]{32,}", "[A-Za-z0-9+/]{40,}={0,2}", "\\b\\d{15}\\b", "/Users/|/home/|/sdcard/"))
             assertFalse("报告里有不该有的东西：$bad", Regex(bad).containsMatchIn(text))
+    }
+
+    @Test fun `太慢就不算达标：中位时间超过 10 秒`() {
+        val fast = run(2, 3, stepMs = 9_000).getJSONObject("summary")      // 后 3 张每张正好问两次钟，是 9 秒；前 2 张带着分步计时，更长
+        assertEquals(9_000, fast.getLong("median_ms"))
+        assertTrue(fast.getBoolean("pass"))
+        val slow = run(2, 3, stepMs = 10_001).getJSONObject("summary")
+        assertEquals(10_001, slow.getLong("median_ms"))
+        assertEquals(0, slow.getInt("wrong"))
+        assertEquals(0, slow.getInt("thermal_max"))
+        assertFalse(slow.getBoolean("pass"))
     }
 
     @Test fun `热到降速就不算达标`() {

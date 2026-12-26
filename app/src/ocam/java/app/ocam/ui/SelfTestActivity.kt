@@ -183,6 +183,7 @@ class SelfTestActivity : AppCompatActivity() {
         @Volatile var result: JSONObject? = null; private set
         @Volatile var report: File? = null; private set
         @Volatile var error: String? = null; private set
+        @Volatile var sampleRows = 0; private set                             // 这一轮画了多少行样张。只有测试看它：点了停下，样张有没有画到一半就停
         val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
         val pages = java.util.concurrent.atomic.AtomicInteger()        // 现在有几个自检页（没关掉的）
         private fun changed() = listeners.forEach { it() }
@@ -196,11 +197,11 @@ class SelfTestActivity : AppCompatActivity() {
 
         @Synchronized fun start(app: android.content.Context, size: Pair<Int, Int>, count: Pair<Int, Int>) {
             if (running) return
-            running = true; drawn = false; done = 0; total = count.first + count.second; result = null; report = null; error = null
+            running = true; drawn = false; sampleRows = 0; done = 0; total = count.first + count.second; result = null; report = null; error = null
             Thread({
                 try {
                     Model.open(app.assets).use { model ->
-                        val sample = { i: Int -> samplePhoto(i.toLong(), size.first, size.second).also { if (i == count.first - 1) { drawn = true; changed() } } }
+                        val sample = { i: Int -> samplePhoto(i.toLong(), size.first, size.second) { sampleRows++; stopping }.also { if (i == count.first - 1) { drawn = true; changed() } } }
                         val t = SelfTest(model, probe(app), sample) { d, n, ms -> done = d; total = n; lastMs = ms; changed() }
                         synchronized(this) { test = t; if (stopping) t.cancel() }           // 还在装模型的时候就叫停了
                         val json = t.run(count.first, count.second)
@@ -234,7 +235,8 @@ class SelfTestActivity : AppCompatActivity() {
         }
 
         /** 程序画的样张：粗的色块放大，加一点噪声，存成 JPEG。画法和测试里的 TestPhotos 一样，每个 seed 一张不同的。 */
-        fun samplePhoto(seed: Long, w: Int, h: Int): ByteArray {
+        /** stop 每画一行问一次：一张 1200 万像素的样张要画一两秒（调试版冷启动更久），点了“停下”不能等它画完。 */
+        fun samplePhoto(seed: Long, w: Int, h: Int, stop: () -> Boolean = { false }): ByteArray {
             val g = Random(seed)
             val gw = maxOf(2, w / 24); val gh = maxOf(2, h / 24)
             val small = Array(3) { FloatArray(gw * gh) { g.nextFloat() * 255 } }
@@ -242,6 +244,7 @@ class SelfTestActivity : AppCompatActivity() {
             try {
                 val line = IntArray(w)
                 for (y in 0 until h) {
+                    if (stop()) throw SelfTest.Cancelled()
                     val fy = (y + .5f) * gh / h - .5f; val y0 = fy.toInt().coerceIn(0, gh - 2); val ty = (fy - y0).coerceIn(0f, 1f)
                     for (x in 0 until w) {
                         val fx = (x + .5f) * gw / w - .5f; val x0 = fx.toInt().coerceIn(0, gw - 2); val tx = (fx - x0).coerceIn(0f, 1f)

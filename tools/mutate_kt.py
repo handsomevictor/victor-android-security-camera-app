@@ -48,6 +48,7 @@ MUTANTS = [
     # 下面两处在写 JPEG 的输出里。小样张不到 64K，走不到扩容，所以要靠用真照片的那几组测试
     ("写 JPEG 扩容以后从头写", JPEG, "s->pub.next_output_byte = s->out.data() + old;", "s->pub.next_output_byte = s->out.data();", "app.ocam.mark.*", "GoldenTest BigPhotoTest RealModelTest"),
     ("写完 JPEG 不去掉没用到的尾巴", JPEG, "s->out.resize(s->out.size() - s->pub.free_in_buffer);", "s->out.resize(s->out.size());", "app.ocam.mark.*", "GoldenTest BigPhotoTest RealModelTest"),
+    ("太慢也算达标", SELF, "wrong == 0 && median <= LIMIT_MS && hottest", "wrong == 0 && hottest", "app.ocam.ui.*", "SelfTestTest#太慢就不算达标"),
 ]
 
 
