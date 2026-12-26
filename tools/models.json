@@ -1,0 +1,7 @@
+{
+ "说明": "隐形水印的两个模型文件：Pixel Seal（MIT 许可，facebookresearch/videoseal 提交 f12875a）用 tools/wm_export.py 导出的半精度 ONNX。放在本仓库的预发布 ocam-models-1。tools/models.py fetch 照这里下载，大小或 SHA-256 对不上就停。",
+ "models": [
+  {"file": "pixelseal-embed.fp16.onnx", "bytes": 87675288, "sha256": "b1afe804bb7090f39a05e5a762d5a1ff1f03bdff2b6efe703370d4e980e7c694", "url": "https://github.com/handsomevictor/victor-android-security-camera-app/releases/download/ocam-models-1/pixelseal-embed.fp16.onnx"},
+  {"file": "pixelseal-extract.fp16.onnx", "bytes": 66938886, "sha256": "5701ab1196abbc26f03a7e401a56000f86344431845ff7b99bcd15c27731169d", "url": "https://github.com/handsomevictor/victor-android-security-camera-app/releases/download/ocam-models-1/pixelseal-extract.fp16.onnx"}
+ ]
+}
