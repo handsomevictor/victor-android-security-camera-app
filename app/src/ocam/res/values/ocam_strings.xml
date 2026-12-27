@@ -48,4 +48,6 @@
         <item>要关机</item>
     </string-array>
     <string name="ocam_thermal_unknown">读不到</string>
+    <string name="ocam_work_channel">处理照片</string>
+    <string name="ocam_work_title">正在保护刚拍的照片</string>
 </resources>

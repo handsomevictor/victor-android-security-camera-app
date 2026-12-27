@@ -320,6 +320,7 @@ class ImageSaver(
 
     @Throws(Exception::class)
     fun obtainOutputUri(): Uri? {
+        app.ocam.Hooks.photoUri(this)?.let { return it } // OCAM 1
         if (saveToMediaStore()) {
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName())

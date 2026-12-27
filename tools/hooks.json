@@ -1,5 +1,23 @@
 [
  {
+  "id": 1,
+  "file": "app/src/main/java/app/grapheneos/camera/capturer/ImageSaver.kt",
+  "fun": "obtainOutputUri",
+  "sig": "fun obtainOutputUri(): Uri? {",
+  "after": "{",
+  "before": "if (saveToMediaStore()) {",
+  "code": "app.ocam.Hooks.photoUri(this)?.let { return it } // OCAM 1"
+ },
+ {
+  "id": 5,
+  "file": "app/src/main/java/app/grapheneos/camera/CapturedItems.kt",
+  "fun": "list",
+  "sig": "fun list(ctx: Context): CapturedItemsListing {",
+  "after": "val list = ArrayList<CapturedItem>()",
+  "before": "val listedMediaStore =",
+  "code": "app.ocam.Hooks.addPending(ctx, list) // OCAM 5"
+ },
+ {
   "id": 6,
   "file": "settings.gradle.kts",
   "fun": "",

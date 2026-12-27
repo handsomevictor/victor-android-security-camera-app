@@ -1,0 +1,213 @@
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois", "jpeglib", "pillow"]
+# ///
+"""后台处理经不经得起被杀（PLAN.md 的 F2-2、F2-3）。在模拟器上的调试版里真的把进程杀掉，再看相册。
+
+  uv run tools/kill_test.py            全部：8 个位置各杀一次，拍完切走并锁屏，拍完马上重启
+  uv run tools/kill_test.py 3 6        只杀第 3、第 6 步
+  uv run tools/kill_test.py away       只测“拍完切走、锁屏”
+  uv run tools/kill_test.py reboot     只测“拍完马上重启”（把模拟器硬关掉再开机）
+
+先要 python3 tools/emu.py up，并且装好调试版（python3 tools/emu.py test 会装）。
+做法：调试版里有一个只有调试命令行能用的入口（app/src/ocamDebug 的 DebugReceiver），把 testdata/golden 里的两张照片当成刚拍的送进去，
+让处理在第几步之后把自己的进程杀掉。然后先等 20 秒，看系统会不会自己把 App 叫起来接着处理（WorkManager）；不会就重新打开 App。
+照片要在限定的时间里出现在相册里。最后核对：相册里正好是送进去的那几张，没有多的，没有半截的；索引里的哈希和相册里的文件一致；取回电脑用参考代码验签名。
+照片都假装是 2031 年拍的，测完删掉。只打印结论和哈希。全部通过退出码是 0。
+"""
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import sign_demo as S         # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PKG = "app.ocam.dev"
+OUT = f"/sdcard/Android/data/{PKG}/files"
+PHOTOS = ["real.jpg", "o6.jpg"]
+BASE = 1_925_000_000_000                                # 2031 年元旦前后；一张比一张晚一秒
+STEPS = ["隐形水印", "锁盒和补丁", "签名", "联网时间戳", "读回验证", "写进相册", "记索引", "删暂存"]
+GRACE = 20                                              # 进程被杀以后，先等系统这么多秒，看它会不会自己接着做
+LIMIT = 60                                              # 重新打开 App 以后，照片最晚多少秒出现在相册里
+problems = []
+
+
+def emu(*args, check=True, timeout=120):
+    r = subprocess.run([sys.executable, str(ROOT / "tools/emu.py"), "adb", *args], capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode:
+        sys.exit(f"模拟器上的命令没成功：{' '.join(args[:4])}\n{(r.stdout + r.stderr)[-600:]}")
+    return r.stdout
+
+
+def cast(action, *extras):
+    emu("shell", "am", "broadcast", "-a", f"app.ocam.debug.{action}", "-p", PKG, "--receiver-foreground", *extras)
+
+
+def expect(ok, what):
+    print(("通过  " if ok else "没过  ") + what)
+    if not ok:
+        problems.append(what)
+    return ok
+
+
+def names():
+    stamp = lambda i: time.strftime("%Y%m%d_%H%M%S", time.localtime((BASE + i * 1000) / 1000))    # noqa: E731
+    return [f"IMG_{stamp(i)}_000.jpg" for i in range(len(PHOTOS))]
+
+
+def in_album():
+    """系统相册里名字带 2031 的、已经写完的照片。问的是系统，不碰 App。"""
+    out = emu("shell", "content", "query", "--uri", "content://media/external/images/media", "--projection", "_display_name", "--where", "\"_display_name LIKE '%IMG_2031%'\"", check=False)
+    return sorted(line.split("_display_name=")[1].strip() for line in out.splitlines() if "_display_name=" in line)
+
+
+def alive():
+    return emu("shell", "pidof", PKG, check=False).strip() != ""
+
+
+def state(tmp):
+    emu("shell", "rm", "-f", f"{OUT}/debug/state.json", check=False)
+    cast("DUMP")
+    for _ in range(40):
+        time.sleep(.5)
+        f = pathlib.Path(tmp) / "state.json"
+        f.unlink(missing_ok=True)
+        if subprocess.run([sys.executable, str(ROOT / "tools/emu.py"), "adb", "pull", f"{OUT}/debug/state.json", str(f)], capture_output=True).returncode == 0 and f.exists():
+            return json.loads(f.read_text(encoding="utf-8"))
+    sys.exit("调试入口没有回话：装的是调试版吗？")
+
+
+def prepare():
+    cast("CLEAN")
+    cast("DEFAULTS")
+    time.sleep(1)
+    emu("shell", "am", "kill", PKG, check=False)        # 每次都从一个刚启动的进程开始：上一轮留在后台的进程可能被系统冻住
+    time.sleep(1)
+    emu("shell", "rm", "-rf", f"{OUT}/inject")
+    emu("shell", "mkdir", "-p", f"{OUT}/inject")
+    for i, p in enumerate(PHOTOS):
+        emu("push", str(ROOT / "testdata/golden" / p), f"{OUT}/inject/{i:02d}.jpg")
+    if in_album():
+        sys.exit("相册里还有上次留下的 2031 年的照片，删不掉")
+
+
+def wait_album(want, seconds):
+    start = time.time()
+    while time.time() - start < seconds:
+        if in_album() == want:
+            return time.time() - start
+        time.sleep(2)
+    return None
+
+
+def check_result(tmp, what):
+    """相册、索引、暂存三处对得上，取回来的照片验得过。"""
+    want = names()
+    time.sleep(3)                                       # 进了相册以后还有“记索引、删暂存”两步
+    s = state(tmp)
+    album = {a["name"]: a for a in s["album"]}
+    expect(sorted(album) == want and len(s["album"]) == len(want), f"{what}：相册里正好是送进去的 {len(want)} 张，没有多的")
+    expect(all(a["pending"] == 0 for a in s["album"]), f"{what}：相册里没有写到一半的")
+    expect(s["stage"] == [], f"{what}：暂存清空了")
+    index = {r["name"]: r for r in s["index"]}
+    expect(sorted(index) == want, f"{what}：索引里正好 {len(want)} 行")
+    for n in want:
+        row, a = index.get(n), album.get(n)
+        if not row or not a:
+            continue
+        expect(row["sha256"] == a["sha256"] and row["uri"] == a["uri"], f"{what}：{n} 索引里记的就是相册里这一份（SHA-256 {a['sha256'][:16]}…）")
+        expect(row["kept"] == "PROTECTED" and row["signed"], f"{what}：{n} 是保护好的（{row['kept']}，出过的错：{row['error']}）")
+        f = pathlib.Path(tmp) / n
+        emu("pull", f"/sdcard/DCIM/Camera/{n}", str(f))
+        try:
+            r = S.check(str(f), row["fingerprint"])
+            expect(r["没改过"] and r["签名者属实"] and r.get("第二签名") is not False, f"{what}：{n} 取回电脑，参考代码验得过")
+        except Exception as e:                          # noqa: BLE001
+            expect(False, f"{what}：{n} 取回电脑，参考代码验得过（{type(e).__name__}）")
+    numbers = [index[n]["no"] for n in want if n in index]
+    expect(numbers == list(range(numbers[0], numbers[0] + len(numbers))) if numbers else False, f"{what}：编号连续 {numbers}")
+
+
+def kill_at(step, tmp):
+    what = f"第 {step} 步（{STEPS[step - 1]}）之后强杀"
+    prepare()
+    cast("CRASH_AT", "--ei", "step", str(step))
+    cast("INJECT", "--el", "base", str(BASE))
+    died = False
+    for _ in range(60):
+        time.sleep(1)
+        if not alive():
+            died = True
+            break
+    if not expect(died, f"{what}：进程确实被杀了"):
+        return
+    # F2-2 要的是“重启后一张不少，一张不多”。先给系统一点时间：它自己把 App 叫起来接着做（WorkManager）最好，用了多久记下来；
+    # 没有就像用户那样重新打开 App。模拟器上系统常常迟迟不跑排着的任务，所以这一段只记录，不算过不过
+    took = wait_album(names(), GRACE)
+    if took is not None:
+        print(f"      系统自己把 App 叫起来做完了，用了 {took:.0f} 秒")
+    else:
+        emu("shell", "am", "start", "-n", f"{PKG}/app.grapheneos.camera.ui.activities.MainActivity")
+        took = wait_album(names(), LIMIT)
+        emu("shell", "input", "keyevent", "KEYCODE_HOME", check=False)
+    if expect(took is not None, f"{what}：重新打开 App，照片 {LIMIT} 秒内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
+        check_result(tmp, what)
+
+
+def away(tmp):
+    what = "拍完立刻切走、锁屏"
+    prepare()
+    emu("shell", "am", "start", "-n", f"{PKG}/app.grapheneos.camera.ui.activities.MainActivity")
+    time.sleep(3)
+    cast("INJECT", "--el", "base", str(BASE))
+    emu("shell", "input", "keyevent", "KEYCODE_HOME")
+    emu("shell", "input", "keyevent", "KEYCODE_SLEEP")
+    took = wait_album(names(), 60)
+    emu("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    emu("shell", "input", "keyevent", "KEYCODE_MENU", check=False)
+    if expect(took is not None, f"{what}：照片 1 分钟内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else "")):
+        check_result(tmp, what)
+
+
+def reboot(tmp):
+    what = "拍完立刻重启"
+    prepare()
+    cast("CRASH_AT", "--ei", "step", "0")               # 不杀：让重启来打断
+    cast("INJECT", "--el", "base", str(BASE))
+    time.sleep(1.5)
+    # 这台模拟器收到重启命令会直接退出，所以关掉再开。关是硬关，相当于突然断电，比正常重启更严：没落盘的东西都会丢
+    tool = [sys.executable, str(ROOT / "tools/emu.py")]
+    subprocess.run(tool + ["down"], capture_output=True, timeout=120)
+    r = subprocess.run(tool + ["up"], capture_output=True, text=True, timeout=600)
+    if r.returncode:
+        sys.exit("模拟器重启以后没起来\n" + (r.stdout + r.stderr)[-400:])
+    emu("shell", "input", "keyevent", "KEYCODE_WAKEUP", check=False)
+    emu("shell", "input", "keyevent", "KEYCODE_MENU", check=False)
+    took = wait_album(names(), 60)
+    if expect(took is not None, f"{what}：开机解锁后 1 分钟内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
+        check_result(tmp, what)
+
+
+def main():
+    todo = sys.argv[1:] or [str(i) for i in range(1, 9)] + ["away", "reboot"]
+    with tempfile.TemporaryDirectory(dir=str(ROOT / ".local/tmp") if (ROOT / ".local/tmp").exists() else None) as tmp:
+        for t in todo:
+            if t == "away":
+                away(tmp)
+            elif t == "reboot":
+                reboot(tmp)
+            elif t.isdigit() and 1 <= int(t) <= 8:
+                kill_at(int(t), tmp)
+            else:
+                sys.exit(__doc__)
+        cast("CLEAN")
+    print(f"\n{'全部通过' if not problems else '没过 ' + str(len(problems)) + ' 条'}")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

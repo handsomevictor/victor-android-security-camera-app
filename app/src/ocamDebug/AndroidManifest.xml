@@ -12,5 +12,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <!-- 电脑上的测试脚本用的入口（tools/kill_test.py）。只有调试版有；发广播要有 DUMP 权限，只有连着电脑的调试命令行有。 -->
+        <receiver
+            android:name="app.ocam.debug.DebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="app.ocam.debug.INJECT" />
+                <action android:name="app.ocam.debug.CRASH_AT" />
+                <action android:name="app.ocam.debug.DUMP" />
+                <action android:name="app.ocam.debug.CLEAN" />
+                <action android:name="app.ocam.debug.DEFAULTS" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

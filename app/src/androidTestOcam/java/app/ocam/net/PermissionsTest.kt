@@ -41,11 +41,46 @@ class PermissionsTest {
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
         val upstream = setOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.DISABLE_KEYGUARD, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.VIBRATE, Manifest.permission.WAKE_LOCK)
-        val extra = info.requestedPermissions.orEmpty().filter { it !in upstream && !it.startsWith(context.packageName + ".") }      // 包名开头的那一个是 androidx 给不对外的广播用的
+        // 我们自己加的两个，都不用用户点同意：FOREGROUND_SERVICE 是拍完马上处理用的（shortService）；RECEIVE_BOOT_COMPLETED 是 WorkManager 带来的，重启以后接着处理没做完的照片
+        val ours = setOf(Manifest.permission.FOREGROUND_SERVICE, Manifest.permission.RECEIVE_BOOT_COMPLETED)
+        val extra = info.requestedPermissions.orEmpty().filter { it !in upstream && it !in ours && !it.startsWith(context.packageName + ".") }      // 包名开头的那一个是 androidx 给不对外的广播用的
         assertEquals("多出来的权限", emptyList<String>(), extra)
+        assertTrue("这两个现在都该在，不在了就把这里的例外删掉", info.requestedPermissions.orEmpty().toSet().containsAll(ours))
         val all = info.providers.orEmpty().map { it.name } + info.services.orEmpty().map { it.name } + info.receivers.orEmpty().map { it.name } + info.activities.orEmpty().map { it.name }
         val strangers = all.filter { n -> listOf("app.grapheneos.camera.", "app.ocam.", "androidx.").none(n::startsWith) }
         assertEquals("不认识的组件", emptyList<String>(), strangers)
+    }
+
+    /**
+     * 别的 App 能叫得到的组件就这几个：上游的 8 个入口，试用版和调试版桌面上的“自检”图标，androidx 的三个（都要系统才有的权限），
+     * 调试版给电脑上的测试脚本用的入口（要 DUMP 权限，只有连着电脑的调试命令行有）。多一个都要先想清楚。
+     */
+    @Test fun exportedComponents_areExactlyTheKnownOnes() {
+        val flags = PackageManager.GET_PROVIDERS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        val open = HashMap<String, String?>()
+        for (a in info.activities.orEmpty()) if (a.exported) open[a.name] = a.permission
+        for (a in info.services.orEmpty()) if (a.exported) open[a.name] = a.permission
+        for (a in info.receivers.orEmpty()) if (a.exported) open[a.name] = a.permission
+        for (a in info.providers.orEmpty()) if (a.exported) open[a.name] = a.readPermission
+        val ui = "app.grapheneos.camera.ui.activities."
+        val want = HashMap<String, String?>()
+        for (n in listOf("MainActivity", "CameraLauncher", "SecureMainActivity", "VideoOnlyActivity", "CaptureActivity", "SecureCaptureActivity", "VideoCaptureActivity", "QrTile")) want[ui + n] = null
+        want["androidx.work.impl.background.systemjob.SystemJobService"] = "android.permission.BIND_JOB_SERVICE"
+        want["androidx.work.impl.diagnostics.DiagnosticsReceiver"] = Manifest.permission.DUMP
+        want["androidx.profileinstaller.ProfileInstallReceiver"] = Manifest.permission.DUMP
+        if (app.grapheneos.camera.BuildConfig.BUILD_TYPE != "release") want["app.ocam.ui.SelfTestLauncher"] = null
+        if (app.grapheneos.camera.BuildConfig.BUILD_TYPE == "debug") want["app.ocam.debug.DebugReceiver"] = Manifest.permission.DUMP
+        assertEquals(want.toSortedMap(), open.toSortedMap())
+    }
+
+    /** 暂存的门面不对外，也发不出授权：还没处理的原图只有 App 自己读得到。 */
+    @Test fun stageProvider_isPrivate_andCannotGrantAccess() {
+        val p = context.packageManager.resolveContentProvider(app.ocam.pipeline.Engine.authority(context), PackageManager.ComponentInfoFlags.of(0))!!
+        assertEquals("app.ocam.pipeline.StageProvider", p.name)
+        assertFalse(p.exported)
+        assertFalse(p.grantUriPermissions)
+        assertEquals(context.packageName + ".stage", p.authority)
     }
 
     /**
@@ -82,7 +117,10 @@ class PermissionsTest {
             }
             return out
         }
-        val want = setOf("sharedpref:", "file:keys")
+        // 暂存里是还没处理的原图，索引里有文件名和拍摄时间，也都不出这部手机
+        val want = setOf("sharedpref:", "file:keys", "file:stage", "database:ocam-index.db")
+        assertEquals("stage", app.ocam.pipeline.Engine.DIR)
+        assertEquals("ocam-index.db", app.ocam.library.SqlIndex.FILE)
         assertEquals(mapOf("cloud-backup" to want, "device-transfer" to want), excluded(rules))
         assertEquals(mapOf("full-backup-content" to want), excluded(old))
         assertEquals("钥匙不在规则写的那个文件夹里", java.io.File(context.filesDir, "keys"), app.ocam.sign.Keychain.dir(context))

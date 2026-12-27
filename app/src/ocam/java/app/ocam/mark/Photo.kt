@@ -41,7 +41,19 @@ object Photo {
     /** 把 h x w 的图分成 4x4 块。 */
     fun cells(h: Int, w: Int): List<Cell> = (0 until GRID * GRID).map { c -> Cell(c, c % GRID * w / GRID, c / GRID * h / GRID, (c % GRID + 1) * w / GRID, (c / GRID + 1) * h / GRID) }
 
-    class Protected(val final: ByteArray, val record: Lockbox.Record, val original: ByteArray)
+    /** psnr：加水印前后亮度图的差别（dB），只有 [Extras] 要求量的时候才有。 */
+    class Protected(val final: ByteArray, val record: Lockbox.Record, val original: ByteArray, val psnr: Double? = null, val readable: Boolean? = null)
+
+    /**
+     * 接进相机以后才用得到的几样（F9 的开关、F4 的 origin、5.2 的 EXIF 白名单）。都不给时，[protect] 做的和参考代码的 protect() 一模一样。
+     * watermark：加不加隐形水印。不加时亮度系数一个都不动。
+     * restorable：留不留还原用的补丁。只在加了水印时才有补丁；别的情况补丁是空的（0 个字节，和视频一样），这张照片以后还原不了。
+     * verify：加完水印马上自己读一遍用的网络（F3 第 5 条）。读得出读不出，写进 origin 的 readable。
+     * origin：写进锁盒 origin 那一项的别的内容，名字 -> 一段 JSON；sha256 永远由这里填，量了 PSNR 的话 psnr 也由这里填。
+     * exif：成品的整个 EXIF 段（见 [Exif.segment]），拿到的参数是照片的方向。
+     */
+    class Extras(val watermark: Boolean = true, val restorable: Boolean = true, val origin: Map<String, String> = emptyMap(), val psnr: Boolean = false, val exif: ((orientation: Int) -> ByteArray)? = null,
+                 val verify: Extractor? = null)
 
     /**
      * 拍到的 JPEG -> 还没签名的成品。ct 来自 [Mark128.pack]。
@@ -49,8 +61,9 @@ object Photo {
      * exifNote 写进成品 EXIF 的 UserComment（F7 第 3 条的时间说明）；不给就只写方向。
      */
     fun protect(jpg: ByteArray, k: Keys, ct: ByteArray, fields: Map<String, String>, embed: Embedder, strength: Float = STRENGTH, random: SecureRandom = SecureRandom(), lap: Lap = Lap { },
-                exifNote: String? = null): Protected {
+                exifNote: String? = null, extras: Extras = Extras()): Protected {
         require("origin" !in fields) { "origin 这一项由这里填" }
+        require(extras.origin.keys.none { it == "sha256" || it == "psnr" || it == "readable" }) { "sha256、psnr 和 readable 由这里填" }
         val meta = Segments.meta(jpg)
         val code = Bch.encode(ct)
         val pads = Pads(k)
@@ -59,27 +72,71 @@ object Photo {
             if (j.warnings > 0) throw IOException("照片文件不完整")           // 截断或者损坏的文件，“逐字节还原”没有意义
             val original = Segments.canonical(j.write(), meta.orientation, meta.icc)
             lap.done(STEPS[0])
-            j.decode(1, meta.orientation)
-            val p = j.pixels()
-            lap.done(STEPS[1])
-            for (c in cells(p.height, p.width)) {
-                val q = embed.embed(j.cell(c.x0, c.y0, c.x1, c.y1), ByteArray(256) { (code[it].toInt() xor pads[it, c.index]).toByte() })
-                j.place(q, c.x0, c.y0, c.x1, c.y1)
+            var psnr: Double? = null
+            var readable: Boolean? = null
+            val patch: ByteArray
+            val body: ByteArray
+            if (extras.watermark) {
+                j.decode(1, meta.orientation)
+                val p = j.pixels()
+                val before = if (extras.psnr) copy(p.data) else null
+                lap.done(STEPS[1])
+                for (c in cells(p.height, p.width)) {
+                    val q = embed.embed(j.cell(c.x0, c.y0, c.x1, c.y1), ByteArray(256) { (code[it].toInt() xor pads[it, c.index]).toByte() })
+                    j.place(q, c.x0, c.y0, c.x1, c.y1)
+                }
+                lap.done(STEPS[2])
+                j.jnd(strength)
+                val step = j.embed()
+                lap.done(STEPS[3])
+                patch = if (extras.restorable) packPatch(j, step) else ByteArray(0)
+                lap.done(STEPS[4])
+                body = j.write()
+                if (before != null) psnr = Jpg(body).use { after -> after.decode(1, meta.orientation); psnr(before, after.pixels().data) }
+                extras.verify?.let { readable = Jpg(body).use { after -> bits(after, meta.orientation, k, it) }?.contentEquals(ct) == true }
+            } else {
+                // 不加水印：系数一个不动，也没有补丁（PLAN.md F9 第 1 条：关掉隐形水印时，原图还原一起关）
+                for (i in 1..4) lap.done(STEPS[i])
+                patch = ByteArray(0)
+                body = j.write()
             }
-            lap.done(STEPS[2])
-            j.jnd(strength)
-            val step = j.embed()
-            lap.done(STEPS[3])
-            val patch = packPatch(j, step)
-            lap.done(STEPS[4])
-            val sealed = Lockbox.seal(k, fields + ("origin" to "{\"sha256\": \"${sha256(original).hex()}\"}"), patch, random)
-            val exif = if (exifNote == null) Segments.miniExif(meta.orientation) else Exif.segment(meta.orientation, exifNote)
-            return Protected(Segments.put(Segments.canonical(j.write(), meta.orientation, meta.icc, exif), sealed.blob), sealed.record, original).also { lap.done(STEPS[5]) }
+            val origin = buildString {
+                append("{\"sha256\": \"").append(sha256(original).hex()).append('"')
+                psnr?.let { append(", \"psnr\": ").append(if (it.isInfinite()) "null" else "%.2f".format(java.util.Locale.ROOT, it)) }
+                readable?.let { append(", \"readable\": ").append(it) }
+                for ((name, value) in extras.origin) append(", ").append(Lockbox.quote(name)).append(": ").append(value)
+                append('}')
+            }
+            val exif = extras.exif?.invoke(meta.orientation) ?: if (exifNote == null) Segments.miniExif(meta.orientation) else Exif.segment(meta.orientation, exifNote)
+            val sealed = Lockbox.seal(k, fields + ("origin" to origin), patch, random)
+            return Protected(Segments.put(Segments.canonical(body, meta.orientation, meta.icc, exif), sealed.blob), sealed.record, original, psnr, readable).also { lap.done(STEPS[5]) }
         }
+    }
+
+    private fun copy(src: ByteBuffer): ByteBuffer = ByteBuffer.allocateDirect(src.capacity()).also { it.put(src.duplicate().apply { clear() }); it.clear() }
+
+    /** 两张一样大的亮度图差多少（dB）。完全一样是正无穷。 */
+    internal fun psnr(a: ByteBuffer, b: ByteBuffer): Double {
+        val x = a.duplicate().apply { clear() }
+        val y = b.duplicate().apply { clear() }
+        require(x.remaining() == y.remaining() && x.remaining() > 0) { "两张图不一样大" }
+        val n = x.remaining()
+        val p = ByteArray(1 shl 16)
+        val q = ByteArray(1 shl 16)
+        var sum = 0L
+        while (x.hasRemaining()) {
+            val m = minOf(p.size, x.remaining())
+            x.get(p, 0, m); y.get(q, 0, m)
+            for (i in 0 until m) { val d = (p[i].toInt() and 0xFF) - (q[i].toInt() and 0xFF); sum += d * d }
+        }
+        return if (sum == 0L) Double.POSITIVE_INFINITY else 10 * Math.log10(255.0 * 255.0 * n / sum)
     }
 
     /** [protect] 依次做的几步，[Lap] 报的就是这些名字。 */
     val STEPS = listOf("读系数、写标准原图", "解出亮度图", "16 块过网络", "算系数改动", "压缩补丁", "加密、写成品")
+
+    /** 拍的时候关掉了“原图还原”：照片里没有留补丁，还原不了。 */
+    class NotRestorable : IOException("这张照片拍的时候关掉了原图还原")
 
     class Restored(val original: ByteArray, val box: Map<String, Lockbox.Field>, val same: Boolean)
 
@@ -87,6 +144,7 @@ object Photo {
     fun restore(final: ByteArray, k: Keys): Restored {
         val opened = Lockbox.unseal(k, Segments.get(final))
         val meta = Segments.meta(final)
+        if (opened.patch.isEmpty()) throw NotRestorable()
         Jpg(final).use { j ->
             unpackPatch(opened.patch, j)
             val out = Segments.canonical(j.write(), meta.orientation, meta.icc)
@@ -102,13 +160,19 @@ object Photo {
     /** 读一张 JPEG 里的隐形水印。读不出来，或者不是这把钥匙写的，返回 null。 */
     fun read(jpg: ByteArray, k: Keys, extract: Extractor): Mark? {
         val meta = Segments.meta(jpg)
-        Jpg(jpg).use { j ->
-            if (minOf(j.width, j.height) < MIN_SIDE) return null
-            if (j.components == 3) j.decode(3, meta.orientation) else j.decode(1, meta.orientation)
-            val p = j.pixels()
-            val logits = cells(p.height, p.width).associate { c -> c.index to extract.extract(rgb { j.cell(c.x0, c.y0, c.x1, c.y1, minOf(it, p.channels - 1)) }) }
-            return Bch.decode(vote(logits, Pads(k)))?.let { Mark128.unpack(k, it) }
-        }
+        return Jpg(jpg).use { j -> bits(j, meta.orientation, k, extract) }?.let { Mark128.unpack(k, it) }
+    }
+
+    /** 水印里的 16 个字节（还没解密）。纠错纠不回来返回 null。 */
+    private fun bits(j: Jpg, orientation: Int, k: Keys, extract: Extractor): ByteArray? {
+        if (minOf(j.width, j.height) < MIN_SIDE) return null
+        if (j.components == 3) j.decode(3, orientation) else j.decode(1, orientation)
+        val p = j.pixels()
+        // 网络在个别块上会算出“不是数”（半精度的模型在一台模拟器上见过，Mac 上同样的图没有）。这样的块不算数，别的块照样投票；一块能用的都没有就是读不出来
+        val logits = cells(p.height, p.width).associate { c -> c.index to extract.extract(rgb { j.cell(c.x0, c.y0, c.x1, c.y1, minOf(it, p.channels - 1)) }) }
+            .filterValues { l -> l.all { it.isFinite() } }
+        if (logits.isEmpty()) return null
+        return Bch.decode(vote(logits, Pads(k)))
     }
 
     /** 三个通道拼成网络要的 3x256x256。 */

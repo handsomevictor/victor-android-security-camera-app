@@ -274,6 +274,7 @@ object CapturedItems {
     fun list(ctx: Context): CapturedItemsListing {
         val resolver = ctx.contentResolver
         val list = ArrayList<CapturedItem>()
+        app.ocam.Hooks.addPending(ctx, list) // OCAM 5
 
         val listedMediaStore =
             collectMediaStoreItems(resolver, MediaStore.VOLUME_EXTERNAL_PRIMARY, list)

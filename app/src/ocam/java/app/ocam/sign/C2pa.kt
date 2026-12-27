@@ -47,15 +47,18 @@ object Clocks {
 
 /** 一张照片从拍到的 JPEG 到成品：加隐形水印、装锁盒、写时间说明、签名。第 4 步接进相机时调用的就是它。 */
 object Sealer {
-    class Sealed(val bytes: ByteArray, val signed: Boolean, val original: ByteArray, val record: Lockbox.Record)
+    class Sealed(val bytes: ByteArray, val signed: Boolean, val original: ByteArray, val record: Lockbox.Record, val psnr: Double? = null, val readable: Boolean? = null)
 
     /**
      * me 是 null 表示关掉了签名（F6 第 6 条）：锁盒和隐形水印照常，时间说明只留在 EXIF 里。
+     * 成品的 EXIF 照白名单写（PLAN.md 5.2）：方向、拍摄时间、相机写的曝光这几项、时间说明。
      * 别的参数见 [Photo.protect]；work 是放临时文件的文件夹。
      */
-    fun photo(jpg: ByteArray, k: Keys, ct: ByteArray, fields: Map<String, String>, embed: Embedder, time: TimeStatement, me: Identity?, work: File, lap: Lap = Lap { }): Sealed {
-        val p = Photo.protect(jpg, k, ct, fields, embed, lap = lap, exifNote = TimeStatement.EXIF_NOTE)
-        return if (me == null) Sealed(p.final, false, p.original, p.record) else Sealed(C2pa.sign(me, p.final, p.record.commitments, time, work), true, p.original, p.record)
+    fun photo(jpg: ByteArray, k: Keys, ct: ByteArray, fields: Map<String, String>, embed: Embedder, time: TimeStatement, me: Identity?, work: File, lap: Lap = Lap { },
+              extras: Photo.Extras = Photo.Extras()): Sealed {
+        val p = Shots.protect(jpg, k, ct, fields, embed, time, lap, extras)
+        return if (me == null) Sealed(p.final, false, p.original, p.record, p.psnr, p.readable)
+        else Sealed(C2pa.sign(me, p.final, p.record.commitments, time, work), true, p.original, p.record, p.psnr, p.readable)
     }
 }
 

@@ -264,15 +264,24 @@ def fingerprint(root_der, pq_pub): return sha(b"ocam/id/1" + sha(root_der) + (sh
 
 # ---------- 8. 整条链路 ----------
 def load(jpg, tmp): open(tmp, "wb").write(jpg); return jpeglib.read_dct(tmp)
-def protect(jpg, k, ct, fields, embed, tmp, strength=STRENGTH):              # ct 来自 pack_mark；返回还没签名的成品
+def protect(jpg, k, ct, fields, embed, tmp, strength=STRENGTH, watermark=True, restorable=True, origin=None):   # ct 来自 pack_mark；返回还没签名的成品
+    # watermark=False：不加隐形水印（F9 的开关，或者水印那一步失败了），画面数据一个系数都不动。
+    # 补丁只在加了水印并且 restorable 时才有；别的情况补丁是空的（0 个字节，和视频一样，见 PLAN.md 5.3），这张照片以后还原不了。
+    # origin：锁盒 origin 那一项里除了 sha256 以外还要写的东西（PLAN.md F4：算法、强度、PSNR、模型哈希、照片编号、出过的错）。
     o, icc = meta(jpg); im = load(jpg, tmp); C0 = im.Y.astype(np.int32); Q = im.qt[im.quant_tbl_no[0]].astype(np.int32)
     original = write_jpg(im, o, icc, tmp)                               # “标准原图”，哈希写进锁盒
-    E, step = coeff_delta(sensor(residual(upright(luma(jpg), o), ecc_encode(ct), pads(k), embed, strength), o), C0, Q)
-    im.Y = (C0 + E * step).astype(im.Y.dtype)
-    blob, record = seal(k, {**fields, "origin": json.dumps({"sha256": sha(original).hex()})}, pack_patch(E, step))
+    patch = b""
+    if watermark:
+        E, step = coeff_delta(sensor(residual(upright(luma(jpg), o), ecc_encode(ct), pads(k), embed, strength), o), C0, Q)
+        im.Y = (C0 + E * step).astype(im.Y.dtype)
+        if restorable: patch = pack_patch(E, step)
+    assert not (origin and "sha256" in origin)
+    blob, record = seal(k, {**fields, "origin": json.dumps({"sha256": sha(original).hex(), **(origin or {})})}, patch)
     return put_segments(write_jpg(im, o, icc, tmp), blob), record, original
+class NotRestorable(ValueError): pass                                   # 拍的时候关掉了原图还原（或者没加水印）：照片里没有补丁
 def restore(final, k, tmp):                                             # 还原出和拍摄时逐字节相同的标准原图
     box, patch = unseal(k, get_segments(final)); im = load(final, tmp)
+    if not patch: raise NotRestorable("这张照片拍的时候关掉了原图还原")
     im.Y = (im.Y.astype(np.int32) - unpack_patch(patch)).astype(im.Y.dtype)
     out = write_jpg(im, *meta(final), tmp); return out, box, sha(out).hex() == json.loads(box["origin"][1])["sha256"]
 

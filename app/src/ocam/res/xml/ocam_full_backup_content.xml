@@ -3,4 +3,6 @@
 <full-backup-content>
     <exclude domain="sharedpref" />
     <exclude domain="file" path="keys" />
+    <exclude domain="file" path="stage" />
+    <exclude domain="database" path="ocam-index.db" />
 </full-backup-content>

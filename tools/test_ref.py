@@ -242,6 +242,25 @@ def whole(jpg, fields):
     assert Image.open(io.BytesIO(final)).getexif().get(274) == Image.open(io.BytesIO(jpg)).getexif().get(274)
 
 
+@rule("关掉隐形水印或原图还原：亮度系数该不动的不动，锁盒照样打得开，还原时明说还原不了", 40)
+@given(shots, safe, st.booleans())
+def switches(jpg, fields, watermark):
+    fields.pop("origin", None)
+    tmp = TMP + "/s.jpg"
+    ct = R.pack_mark(K, R.EPOCH + 9, None, None, 1, 7)
+    extra = {"no": 7, "errors": ["watermark:Example"]}
+    final, rec, original = R.protect(jpg, K, ct, fields, fake_embed, tmp, watermark=watermark, restorable=False, origin=extra)
+    box, patch = R.unseal(K, R.get_segments(final))
+    assert patch == b"" and len(rec["commitments"]) == 8 and all(box[n][1] == v for n, v in fields.items())
+    assert json.loads(box["origin"][1]) == {"sha256": R.sha(original).hex(), **extra}
+    same = (R.load(final, tmp).Y == R.load(jpg, tmp).Y).all()
+    assert same == (not watermark)                      # 没加水印：一个系数都没动；加了：动了
+    try: R.restore(final, K, tmp); raise AssertionError("没有补丁，不该还原得出来")
+    except R.NotRestorable: pass
+    if not watermark:                                   # 没加水印时，就算要求留补丁也没有补丁（PLAN.md F9 第 1 条）
+        assert R.unseal(K, R.get_segments(R.protect(jpg, K, ct, fields, fake_embed, tmp, watermark=False)[0]))[1] == b""
+
+
 @rule("可见水印：文字盖不到的方块，系数一个都没变；EXIF 和尺寸不变", 100)
 @given(shots, st.lists(st.text(st.characters(min_codepoint=32, max_codepoint=0x2FF), min_size=1, max_size=20), min_size=1, max_size=3), st.sampled_from(["br", "bl", "tr", "tl"]), st.floats(.015, .04))
 def visible(jpg, lines, corner, size):

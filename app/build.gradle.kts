@@ -175,6 +175,7 @@ dependencies {
     }
     "ocamImplementation"("org.bouncycastle:bcprov-jdk18on:1.81")                        // 做证书、软件版的 ML-DSA-65。和 c2pa-android 带的是同一个版本
     "ocamImplementation"("org.bouncycastle:bcpkix-jdk18on:1.81")
+    "ocamImplementation"("androidx.work:work-runtime:2.12.0")                           // 前台服务没做完的照片，由它接着处理（F2 第 6 条）
     "testOcamImplementation"("junit:junit:4.13.2")
     "testOcamImplementation"("io.kotest:kotest-property:6.3.0")                         // 随机测试
     "testOcamImplementation"("com.microsoft.onnxruntime:onnxruntime:1.32.0")            // 电脑上的 ONNX Runtime，和手机上的同一个版本

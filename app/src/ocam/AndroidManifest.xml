@@ -12,6 +12,10 @@
     <!-- c2pa-android 自带“用指纹”的权限，给它那几个现成的签名器用的。我们不用它们（F8：签名不要求每次按指纹），去掉。 -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
 
+    <!-- 处理照片的前台服务要它。WorkManager 自己也带了这一个，还带了开机后接着做用的 RECEIVE_BOOT_COMPLETED；
+         它带的 ACCESS_NETWORK_STATE 上面已经去掉：我们的任务不加网络条件，用不到。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
     <!-- 上游在 buildTypes 里写死了 app_name，优先级比风味高，所以应用名用我们自己的字符串盖过去（PLAN.md 第 11 节）。 -->
     <!-- 备份规则换成我们的：多排除 keys/（钥匙文件带到别的手机上解不开）。见 res/xml/ocam_data_extraction_rules.xml。 -->
     <application
@@ -32,6 +36,20 @@
             android:name="ai.onnxruntime.TelemetryInitializer"
             android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
             tools:node="remove" />
+
+        <!-- 暂存目录对上游的门面（PLAN.md 第 6 节）：刚拍的照片先写到这里，处理好了再进相册。
+             不对外，也不给临时授权：还没处理的原图不能从这里分享出去。 -->
+        <provider
+            android:name="app.ocam.pipeline.StageProvider"
+            android:authorities="${applicationId}.stage"
+            android:exported="false"
+            android:grantUriPermissions="false" />
+
+        <!-- 处理照片的前台服务（F2 第 6 条）。shortService：系统给大约 3 分钟，到时限由 WorkManager 接着做。 -->
+        <service
+            android:name="app.ocam.pipeline.SealService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <!-- 自检页（F20）。不对外：正式版只能从 App 里进；调试版和试用版另有一个桌面图标（见 src/ocamDebug、src/ocamTrial）。 -->
         <activity
