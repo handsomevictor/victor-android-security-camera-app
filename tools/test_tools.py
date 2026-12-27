@@ -490,6 +490,12 @@ def emulator_is_ours():
         port = s.getsockname()[1]
         assert emu.listener(port) in ({os.getpid()}, None)
     assert emu.listener(port) in (set(), None)
+    child = subprocess.Popen(["/bin/sleep", "30"])     # 真的问一次系统：这个进程是哪个程序。要的是完整路径，光有名字认不出是谁的
+    try:
+        assert os.path.realpath(emu.exe(child.pid)) == os.path.realpath("/bin/sleep"), emu.exe(child.pid)
+    finally:
+        child.terminate()
+        child.wait()
 
     me, other = 100, 999
     world = {"pid": me, "ports": {emu.EMU_PORT: {me}, emu.EMU_PORT + 1: {me}, emu.ADB_PORT: set()}, "name": emu.NAME, "exe": "/ours/adb"}

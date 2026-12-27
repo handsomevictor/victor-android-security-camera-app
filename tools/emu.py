@@ -50,11 +50,15 @@ def listener(port):                                     # 谁在听这个端口�
     return {int(x) for x in r.stdout.split() if x.isdigit()}
 
 
-def exe(pid):                                           # 这个进程是哪个程序。macOS 的 ps 给完整路径，Linux 看 /proc
-    link = Path("/proc/%d/exe" % pid)
+def exe(pid):                                           # 这个进程是哪个程序，完整路径；查不到返回空
+    link = Path("/proc/%d/exe" % pid)                   # Linux
     if link.exists():
         return os.path.realpath(link)
-    return subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    try:                                                # macOS：ps 只给得出启动时写的名字（调试服务写的就是不带路径的名字），要问 lsof 它装载的是哪个文件
+        r = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return next((line[1:] for line in r.stdout.splitlines() if line.startswith("n/")), "")
 
 
 def mine():

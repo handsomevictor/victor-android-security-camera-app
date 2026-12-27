@@ -4,10 +4,11 @@
 # ///
 """后台处理经不经得起被杀（PLAN.md 的 F2-2、F2-3）。在模拟器上的调试版里真的把进程杀掉，再看相册。
 
-  uv run tools/kill_test.py            全部：8 个位置各杀一次，拍完切走并锁屏，拍完马上重启
+  uv run tools/kill_test.py            全部：8 个位置各杀一次，拍完切走并锁屏，拍完马上重启，照片刚进相册就重启
   uv run tools/kill_test.py 3 6        只杀第 3、第 6 步
   uv run tools/kill_test.py away       只测“拍完切走、锁屏”
   uv run tools/kill_test.py reboot     只测“拍完马上重启”（把模拟器硬关掉再开机）
+  uv run tools/kill_test.py reboot-late  只测“照片刚进相册就重启”
 
 先要 python3 tools/emu.py up，并且装好调试版（python3 tools/emu.py test 会装）。
 做法：调试版里有一个只有调试命令行能用的入口（app/src/ocamDebug 的 DebugReceiver），把 testdata/golden 里的两张照片当成刚拍的送进去，
@@ -15,6 +16,7 @@
 照片要在限定的时间里出现在相册里。最后核对：相册里正好是送进去的那几张，没有多的，没有半截的；索引里的哈希和相册里的文件一致；取回电脑用参考代码验签名。
 照片都假装是 2031 年拍的，测完删掉。只打印结论和哈希。全部通过退出码是 0。
 """
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -65,6 +67,11 @@ def in_album():
     return sorted(line.split("_display_name=")[1].strip() for line in out.splitlines() if "_display_name=" in line)
 
 
+def wipe_album():
+    """从系统这一侧把 2031 年的测试照片删干净。断电以后系统会把刚写的照片重新登记成“没有主人的”，App 自己看不到，也就删不掉。"""
+    emu("shell", "content", "delete", "--uri", "content://media/external/images/media", "--where", "\"_display_name LIKE '%IMG_2031%'\"", check=False)
+
+
 def alive():
     return emu("shell", "pidof", PKG, check=False).strip() != ""
 
@@ -83,6 +90,7 @@ def state(tmp):
 
 def prepare():
     cast("CLEAN")
+    wipe_album()
     cast("DEFAULTS")
     time.sleep(1)
     emu("shell", "am", "kill", PKG, check=False)        # 每次都从一个刚启动的进程开始：上一轮留在后台的进程可能被系统冻住
@@ -104,25 +112,37 @@ def wait_album(want, seconds):
     return None
 
 
-def check_result(tmp, what):
-    """相册、索引、暂存三处对得上，取回来的照片验得过。"""
-    want = names()
+def check_result(tmp, what, power_cut=False):
+    """相册、索引、暂存三处对得上，取回来的照片验得过。
+
+    power_cut：这一项是硬断电。断电时系统自己的相册登记可能还没落盘，开机后它会照着磁盘上的文件重新登记一遍，这样的照片没有“主人”，
+    App 自己查不到它（文件还在相册里，谁都看得到）。所以断电的两项里，App 看到的可以比系统相册少，但不能多，也不能有重复的。
+    """
+    want, before = names(), len(problems)
     time.sleep(3)                                       # 进了相册以后还有“记索引、删暂存”两步
     s = state(tmp)
     album = {a["name"]: a for a in s["album"]}
-    expect(sorted(album) == want and len(s["album"]) == len(want), f"{what}：相册里正好是送进去的 {len(want)} 张，没有多的")
+    expect(in_album() == want, f"{what}：系统相册里正好是送进去的 {len(want)} 张，没有多的")
+    if power_cut:
+        expect(set(album) <= set(want) and len(s["album"]) == len(album), f"{what}：App 自己看到的没有多出来的，也没有重复的")
+        for n in sorted(set(want) - set(album)):
+            print(f"记一笔  {what}：{n} 断电后被系统重新登记，App 自己查不到它了（文件在相册里，下面照样取回来验）")
+    else:
+        expect(sorted(album) == want and len(s["album"]) == len(want), f"{what}：App 自己看到的也正好是这 {len(want)} 张")
     expect(all(a["pending"] == 0 for a in s["album"]), f"{what}：相册里没有写到一半的")
     expect(s["stage"] == [], f"{what}：暂存清空了")
     index = {r["name"]: r for r in s["index"]}
     expect(sorted(index) == want, f"{what}：索引里正好 {len(want)} 行")
     for n in want:
         row, a = index.get(n), album.get(n)
-        if not row or not a:
+        if not row:
             continue
-        expect(row["sha256"] == a["sha256"] and row["uri"] == a["uri"], f"{what}：{n} 索引里记的就是相册里这一份（SHA-256 {a['sha256'][:16]}…）")
-        expect(row["kept"] == "PROTECTED" and row["signed"], f"{what}：{n} 是保护好的（{row['kept']}，出过的错：{row['error']}）")
         f = pathlib.Path(tmp) / n
-        emu("pull", f"/sdcard/DCIM/Camera/{n}", str(f))
+        f.unlink(missing_ok=True)
+        emu("pull", f"/sdcard/DCIM/Camera/{n}", str(f), check=False)
+        got = hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else ""
+        expect(row["sha256"] == got and (a is None or (a["sha256"] == got and a["uri"] == row["uri"])), f"{what}：{n} 索引里记的就是相册里这一份（SHA-256 {got[:16]}…）")
+        expect(row["kept"] == "PROTECTED" and row["signed"], f"{what}：{n} 是保护好的（{row['kept']}，出过的错：{row['error']}）")
         try:
             r = S.check(str(f), row["fingerprint"])
             expect(r["没改过"] and r["签名者属实"] and r.get("第二签名") is not False, f"{what}：{n} 取回电脑，参考代码验得过")
@@ -130,6 +150,9 @@ def check_result(tmp, what):
             expect(False, f"{what}：{n} 取回电脑，参考代码验得过（{type(e).__name__}）")
     numbers = [index[n]["no"] for n in want if n in index]
     expect(numbers == list(range(numbers[0], numbers[0] + len(numbers))) if numbers else False, f"{what}：编号连续 {numbers}")
+    if len(problems) > before:                          # 没过时把看到的写出来，不然清场以后就查不到了
+        print("      当时看到的：相册 %s；暂存 %s；索引 %s；系统相册 %s" % (
+            [(a["name"], a["pending"]) for a in s["album"]], s["stage"], [(r["name"], r["kept"], r["error"]) for r in s["index"]], in_album()))
 
 
 def kill_at(step, tmp):
@@ -173,12 +196,26 @@ def away(tmp):
         check_result(tmp, what)
 
 
-def reboot(tmp):
-    what = "拍完立刻重启"
+def settle(tmp, seconds):
+    """等 App 把手上的事做完：暂存空了。返回等了多久，没等到返回 None。"""
+    start = time.time()
+    while time.time() - start < seconds:
+        if state(tmp)["stage"] == []:
+            return time.time() - start
+        time.sleep(2)
+    return None
+
+
+def reboot(tmp, when):
+    """when：early 是照片刚交给后台、还没开始处理就断电；late 是照片刚进相册就断电，那时“记索引、删暂存”多半还没落盘。"""
+    what = "拍完立刻重启" if when == "early" else "照片刚进相册就重启"
     prepare()
     cast("CRASH_AT", "--ei", "step", "0")               # 不杀：让重启来打断
     cast("INJECT", "--el", "base", str(BASE))
-    time.sleep(1.5)
+    if when == "early":
+        time.sleep(1.5)
+    elif wait_album(names(), 90) is None:
+        return expect(False, f"{what}：断电之前照片就没进相册")
     # 这台模拟器收到重启命令会直接退出，所以关掉再开。关是硬关，相当于突然断电，比正常重启更严：没落盘的东西都会丢
     tool = [sys.executable, str(ROOT / "tools/emu.py")]
     subprocess.run(tool + ["down"], capture_output=True, timeout=120)
@@ -189,22 +226,25 @@ def reboot(tmp):
     emu("shell", "input", "keyevent", "KEYCODE_MENU", check=False)
     took = wait_album(names(), 60)
     if expect(took is not None, f"{what}：开机解锁后 1 分钟内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
-        check_result(tmp, what)
+        done = settle(tmp, 90)                          # 断电前已经进了相册的，开机后 App 还要把没落盘的那几步补上，照片“在相册里”不等于做完了
+        expect(done is not None, f"{what}：开机后 90 秒内把剩下的事做完（暂存清空）" + (f"（又用了 {done:.0f} 秒）" if done is not None else ""))
+        check_result(tmp, what, power_cut=True)
 
 
 def main():
-    todo = sys.argv[1:] or [str(i) for i in range(1, 9)] + ["away", "reboot"]
+    todo = sys.argv[1:] or [str(i) for i in range(1, 9)] + ["away", "reboot", "reboot-late"]
     with tempfile.TemporaryDirectory(dir=str(ROOT / ".local/tmp") if (ROOT / ".local/tmp").exists() else None) as tmp:
         for t in todo:
             if t == "away":
                 away(tmp)
-            elif t == "reboot":
-                reboot(tmp)
+            elif t in ("reboot", "reboot-late"):
+                reboot(tmp, "late" if t == "reboot-late" else "early")
             elif t.isdigit() and 1 <= int(t) <= 8:
                 kill_at(int(t), tmp)
             else:
                 sys.exit(__doc__)
         cast("CLEAN")
+        wipe_album()
     print(f"\n{'全部通过' if not problems else '没过 ' + str(len(problems)) + ' 条'}")
     sys.exit(1 if problems else 0)
 
