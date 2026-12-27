@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 上游在缩略图上画的白圈：我们不要，留一个空的。录像时上游把这个位置换成 camera_shutter（白点） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <size android:width="36dp" android:height="36dp"/>
+    <solid android:color="@android:color/transparent"/>
+</shape>

@@ -1,0 +1,494 @@
+package app.ocam.ui
+
+import android.graphics.Rect
+import android.net.Uri
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.ToggleButton
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ZoomState
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
+import app.grapheneos.camera.CamConfig
+import app.grapheneos.camera.CameraMode
+import app.grapheneos.camera.IMAGE_NAME_PREFIX
+import app.grapheneos.camera.ITEM_TYPE_IMAGE
+import app.grapheneos.camera.R
+import app.grapheneos.camera.ui.activities.MainActivity
+import app.grapheneos.camera.ui.activities.VideoOnlyActivity
+import app.ocam.Prefs
+import app.ocam.pipeline.Engine
+import app.ocam.pipeline.Kept
+import com.google.android.material.materialswitch.MaterialSwitch
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.roundToInt
+
+/**
+ * 拍照界面的样子和手势（F22、F25），照 design/DESIGN.md。上游的逻辑一行不重写：
+ * 这里只读它的状态来画，要改设置时去点它设置面板里的那个控件（面板本身从不显示）。
+ * 每个相机界面（MainActivity 和它的子类）各有一个，由 [attach] 在 onActivityPostCreated 时接上。
+ */
+class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag {
+    private val d = a.resources.displayMetrics.density
+    private val root: CameraRoot = a.findViewById(R.id.root)
+    private val mask: PreviewMask = a.findViewById(R.id.ocam_mask)
+    private val top: View = a.findViewById(R.id.ocam_top)
+    private val flash: ImageButton = a.findViewById(R.id.ocam_flash)
+    private val toolsButton: ImageButton = a.findViewById(R.id.ocam_tools)
+    private val tags: LinearLayout = a.findViewById(R.id.ocam_tags)
+    private val float: View = a.findViewById(R.id.ocam_float)
+    private val zoom: Chips = a.findViewById(R.id.ocam_zoom)
+    private val options: OptionRow = a.findViewById(R.id.ocam_options)
+    private val bottom: View = a.findViewById(R.id.ocam_bottom)
+    private val strip: View = a.findViewById(R.id.ocam_strip)
+    private val toolRow: ToolRow = a.findViewById(R.id.ocam_tool_row)
+    private val badge: ThumbBadge = a.findViewById(R.id.ocam_badge)
+    private val sideCircle: View = a.findViewById(R.id.white_option_circle)
+    private val mainFrame: View = a.findViewById(R.id.main_frame)
+    private val cfg: CamConfig get() = a.camConfig
+    private val engine = Engine.get(a)
+    private val prefs = Prefs(a)
+
+    /** 工具排开了多少：0 收起，1 全开。手指拖的时候直接改它，松手以后弹簧带着走。 */
+    private val open = Spring(0f) { applyOpen(it) }
+    /** 变焦走的是倍数的对数：从 1 到 3 和从 3 到 9 看起来一样快。 */
+    private val zoomTo = Spring(0f, unit = 0.0005f) { cfg.camera?.cameraControl?.setZoomRatio(exp(it)) }
+    private var dragBase = 0f
+    private var dragging = false
+    private var tool: String? = null
+    private var last: State? = null
+    private var stops: List<Float> = emptyList()
+    private var camera: Camera? = null
+    private var zoomSegment = -1
+    private var flashIcon = 0
+    private val zoomWatch = Observer<ZoomState> { refresh() }
+    private var badgeFor: Uri? = null
+    private val done = Engine.Listener { _, _ -> badgeFor = null; refresh() }
+    /** 定时的几档，照上游的下拉框：关、3、5、8、10 秒。 */
+    private val timerChoices: List<Int> = a.resources.getStringArray(R.array.time_options).map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+
+    /** 这一刻上游的状态里，界面要用到的那些。两次不一样才重画。 */
+    private data class State(
+        val mode: CameraMode, val video: Boolean, val qr: Boolean, val recording: Boolean, val counting: Boolean, val shutter: Boolean, val videoOnly: Boolean,
+        val flash: Int, val flashOk: Boolean, val torch: Boolean, val wide: Boolean, val grid: CamConfig.GridType, val timer: Int, val location: Boolean,
+        val audio: Boolean, val eis: Boolean, val eisOk: Boolean, val quality: Int, val qualities: List<String>,
+        val exposure: Int, val exposureLo: Int, val exposureHi: Int, val exposureStep: Float,
+        val zoom: Float, val zoomLo: Float, val zoomHi: Float, val thumb: Uri?, val guarded: Boolean,
+    )
+
+    init {
+        root.drag = this
+        root.onTouchEnd = { refresh() }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
+        a.previewView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
+        root.viewTreeObserver.addOnPreDrawListener { if (!dragging && !open.running) refresh(); true }
+        a.previewView.previewStreamState.observe(a) { refresh() }
+
+        // 上游在画面上往下滑、或者别处要“打开设置”时点的是 settings_option：换成开、收工具排
+        a.settingsIcon.setOnClickListener { toggle() }
+        toolsButton.setOnClickListener { toggle() }
+        flash.setOnClickListener { last?.let(::onFlash) }
+        pressable(flash); pressable(toolsButton)
+        toolRow.onPick = ::onTool
+        zoom.onPick = ::onZoom
+        options.chips.onPick = ::onOption
+        options.slider.onChange = { i -> cfg.camera?.cameraControl?.setExposureCompensationIndex(i); later() }
+
+        // 快门：手指碰到的那一帧就缩一点、震一下，松手才拍（点击还是上游的）
+        val press = Press(a.captureButton)
+        a.captureButton.setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && v.isEnabled) v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            press.touch(e)
+            false
+        }
+
+        engine.listeners.add(done)
+        a.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) { badgeFor = null; refresh() }
+            override fun onDestroy(owner: LifecycleOwner) { engine.listeners.remove(done); open.stop(); zoomTo.stop() }
+        })
+        applyOpen(0f)
+        refresh()
+    }
+
+    private fun dp(v: Float) = v * d
+    private fun later() { root.post { refresh() } }
+
+    private fun pressable(v: View) {
+        val p = Press(v)
+        v.setOnTouchListener { _, e -> p.touch(e); false }
+    }
+
+    // ---------- 摆位置：只用位移，不引起重新排版 ----------
+
+    private fun place() {
+        val insets = root.rootWindowInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()) ?: return
+        if (root.width == 0 || root.height == 0) return
+        top.translationY = insets.top.toFloat()
+        // 画面紧接在顶栏下面。上游给 main_frame 留的上边距是“状态栏 + 8”，差的那一段补在里面
+        val pad = (insets.top + dp(48f) - ((mainFrame.layoutParams as ViewGroup.MarginLayoutParams).topMargin)).roundToInt().coerceAtLeast(0)
+        if (a.previewContainer.paddingTop != pad) { a.previewContainer.setPadding(0, pad, 0, 0); return }       // 这一下会再排一次版，排完再来
+        val p = a.previewView
+        if (p.width == 0 || p.height == 0) return
+        val r = Rect(0, 0, p.width, p.height)
+        root.offsetDescendantRectToMyCoords(p, r)
+        // 模式条的上边：4:3 画面的下边。屏幕矮、放不下时往上挪，盖在画面上
+        val controls = dp(72f + 88f)
+        val stripTop = minOf(r.top + root.width * 4f / 3f, root.height - insets.bottom - controls)
+        bottom.translationY = stripTop
+        val spare = root.height - insets.bottom - (stripTop + controls)
+        a.threeButtons.translationY = (spare * 0.3f).coerceIn(0f, dp(16f))
+        float.translationY = minOf(r.bottom.toFloat(), stripTop) - dp(14f) - dp(46f)       // 那一行自己高 48，画出来的条高 44
+        mask.set(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat(), stripTop)
+    }
+
+    // ---------- 工具排：开、收、跟手 ----------
+
+    private fun canOpen(s: State? = last): Boolean = s != null && !s.qr && !s.recording && !s.counting && s.shutter
+
+    private fun toggle() { if (open.target > 0.5f) close() else if (canOpen()) openTools() }
+
+    private fun openTools(velocity: Float = 0f) {
+        last?.let(::render)
+        open.go(1f, velocity)
+    }
+
+    private fun close(velocity: Float = 0f) { open.go(0f, velocity) }
+
+    override fun canStart(x: Float, y: Float): Boolean {
+        if (!canOpen() && open.value <= 0f) return false
+        val t = a.previewView.let { val r = Rect(0, 0, it.width, it.height); root.offsetDescendantRectToMyCoords(it, r); r.top }
+        return y >= t && y <= bottom.translationY + strip.height
+    }
+
+    override fun begin() {
+        dragging = true
+        dragBase = open.value
+        open.stop()                                                      // 动画没走完又碰到：从现在的位置接着走
+        last?.let(::render)
+    }
+
+    private val travel get() = dp(150f)                                   // 手指走这么远，工具排全开
+
+    override fun move(dy: Float) {
+        val raw = dragBase - dy / travel
+        val shown = when {
+            raw > 1f -> 1f + Motion.rubber((raw - 1f) * travel, travel) / travel       // 到头了慢慢变重
+            raw < 0f -> Motion.rubber(raw * travel, travel) / travel
+            else -> raw
+        }
+        open.set(shown)
+    }
+
+    override fun end(velocityY: Float) {
+        dragging = false
+        val v = -velocityY / travel                                      // 换成“每秒开多少”
+        val lands = Motion.project(open.value * travel, -velocityY) / travel
+        if (lands > 0.5f && canOpen()) open.go(1f, v) else open.go(0f, v)
+    }
+
+    /** [p] 可能略小于 0 或略大于 1（拉过头）。只动位移和透明度。 */
+    private fun applyOpen(p: Float) {
+        val c = p.coerceIn(0f, 1f)
+        val over = p - c
+        val slide = !Motion.reduced()
+        val tabsShown = if (a is VideoOnlyActivity) 0f else 1f           // 只录像的界面里上游自己把模式条藏了
+        a.tabLayout.alpha = tabsShown * (1f - c).coerceIn(0f, 1f)
+        a.tabLayout.translationY = if (slide) -dp(14f) * c else 0f
+        toolRow.visibility = if (c > 0f) View.VISIBLE else View.INVISIBLE
+        toolRow.alpha = c
+        toolRow.translationY = if (slide) dp(26f) * (1f - c) - over * travel * 0.5f else 0f      // 从下面来，回下面去
+        zoom.alpha = 1f - c
+        zoom.translationY = if (slide) -dp(8f) * c else 0f
+        zoom.visibility = if (c < 1f) View.VISIBLE else View.INVISIBLE
+        options.visibility = if (c > 0f) View.VISIBLE else View.INVISIBLE
+        options.alpha = c
+        options.translationY = if (slide) dp(8f) * (1f - c) else 0f
+        toolsButton.imageTintList = android.content.res.ColorStateList.valueOf(a.getColor(if (c > 0.5f) R.color.ocam_camera_jade else R.color.ocam_camera_text))
+        toolsButton.contentDescription = a.getString(if (c > 0.5f) R.string.ocam_tools_close else R.string.ocam_tools)
+    }
+
+    // ---------- 读上游的状态 ----------
+
+    private fun snapshot(): State? {
+        if (a.isDestroyed) return null
+        val cam = cfg.camera
+        if (cam !== camera) {                                            // 换了镜头或模式：相机是新的，变焦要重新盯
+            camera?.cameraInfo?.zoomState?.removeObserver(zoomWatch)
+            camera = cam
+            cam?.cameraInfo?.zoomState?.observe(a, zoomWatch)
+        }
+        val ex = cam?.cameraInfo?.exposureState
+        val z = cam?.cameraInfo?.zoomState?.value
+        val spinner = a.settingsDialog.videoQualitySpinner
+        val qualities = (0 until (spinner.adapter?.count ?: 0)).map { spinner.adapter.getItem(it).toString() }
+        val item = cfg.lastCapturedItem
+        return State(
+            mode = cfg.currentMode, video = cfg.isVideoMode, qr = cfg.isQRMode, recording = a.videoCapturer.isRecording, counting = a.cdTimer.isRunning,
+            shutter = a.captureButton.visibility == View.VISIBLE && a.threeButtons.visibility == View.VISIBLE, videoOnly = a.requiresVideoModeOnly,
+            flash = cfg.flashMode, flashOk = cfg.isFlashAvailable, torch = cfg.isTorchOn, wide = cfg.aspectRatio == AspectRatio.RATIO_16_9, grid = cfg.gridType,
+            timer = a.timerDuration, location = cfg.requireLocation, audio = cfg.includeAudio, eis = cfg.enableEIS, eisOk = cfg.isVideoMode && cfg.canApplyVideoStabilization(),
+            quality = spinner.selectedItemPosition, qualities = qualities,
+            exposure = ex?.exposureCompensationIndex ?: 0, exposureLo = ex?.exposureCompensationRange?.lower ?: 0, exposureHi = ex?.exposureCompensationRange?.upper ?: 0,
+            exposureStep = ex?.exposureCompensationStep?.toFloat() ?: 0f,
+            zoom = z?.zoomRatio ?: 1f, zoomLo = z?.minZoomRatio ?: 1f, zoomHi = z?.maxZoomRatio ?: 1f,
+            thumb = item?.uri, guarded = prefs.sign || prefs.watermark,
+        )
+    }
+
+    /** 给测试看的：工具排开了多少（0 到 1，拉过头时略出界），是不是还在动。 */
+    val shown: Float get() = open.value
+    val opening: Boolean get() = open.target > 0.5f
+    val moving: Boolean get() = dragging || open.running || zoomTo.running
+    val picked: String? get() = last?.let(::current)
+
+    fun refresh() {
+        val s = snapshot() ?: return
+        val was = last
+        if (s == was) return
+        last = s
+        if (was != null) {
+            if (s.mode != was.mode) { a.tabLayout.performHapticFeedback(HapticFeedbackConstants.SEGMENT_TICK); if (open.target > 0f) close() }     // 换模式：震一下，工具排收起
+            if ((s.recording && !was.recording) || !canOpen(s)) if (open.target > 0f) close()
+        }
+        render(s)
+    }
+
+    // ---------- 画 ----------
+
+    private fun render(s: State) {
+        // 左上角：拍照时是闪光灯（关、开、自动轮流），录像时是补光灯
+        flash.visibility = if (s.qr) View.INVISIBLE else View.VISIBLE
+        val (icon, text) = when {
+            s.video -> if (s.torch) R.drawable.ocam_ic_flash_on to R.string.ocam_torch_on else R.drawable.ocam_ic_flash_off to R.string.ocam_torch_off
+            s.flash == ImageCapture.FLASH_MODE_ON -> R.drawable.ocam_ic_flash_on to R.string.ocam_flash_on
+            s.flash == ImageCapture.FLASH_MODE_AUTO -> R.drawable.ocam_ic_flash_auto to R.string.ocam_flash_auto
+            else -> R.drawable.ocam_ic_flash_off to R.string.ocam_flash_off
+        }
+        if (flashIcon != icon) { flashIcon = icon; flash.setImageResource(icon) }
+        flash.contentDescription = a.getString(text)
+        flash.alpha = if (s.flashOk) 1f else 0.38f
+        flash.imageTintList = android.content.res.ColorStateList.valueOf(a.getColor(if (s.video && s.torch) R.color.ocam_camera_jade else R.color.ocam_camera_text))
+
+        // 右上角：平时开工具排；录像时让给上游的静音按钮；扫码和确认页不显示
+        toolsButton.visibility = if (canOpen(s)) View.VISIBLE else View.INVISIBLE
+
+        // 录像时左边是“拍一张”：深色的圆里一个白点，缩略图先让开
+        sideCircle.alpha = if (s.recording) 1f else 0f
+        a.imagePreview.alpha = if (s.recording) 0f else 1f
+        float.visibility = if (s.qr || !s.shutter) View.INVISIBLE else View.VISIBLE
+
+        renderTags(s)
+        renderZoom(s)
+        toolRow.set(tools(s), current(s))
+        renderOptions(s)
+        renderBadge(s)
+    }
+
+    /** 改过的设置在顶部显示小标签，恢复默认就消失（design/DESIGN.md 第 3 条原则）。 */
+    private fun renderTags(s: State) {
+        val want = ArrayList<String>()
+        if (!s.qr && !s.recording) {
+            if (!s.video && s.timer > 0) want.add(a.getString(R.string.ocam_seconds, s.timer))
+            if (s.exposure != 0) want.add(exposureText(s))
+            if (!s.video && s.wide) want.add("16:9")
+        }
+        if (tags.childCount != want.size) {
+            tags.removeAllViews()
+            repeat(want.size) {
+                tags.addView(TextView(a).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(a.getColor(R.color.ocam_camera_jade))
+                    fontFeatureSettings = "tnum"
+                    gravity = Gravity.CENTER
+                    setPadding(dp(9f).toInt(), 0, dp(9f).toInt(), 0)
+                    background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12f); setColor(a.getColor(R.color.ocam_camera_card)) }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24f).toInt()).also { it.marginStart = dp(3f).toInt(); it.marginEnd = dp(3f).toInt() })
+            }
+        }
+        for ((i, t) in want.withIndex()) (tags.getChildAt(i) as TextView).let { if (it.text != t) it.text = t }
+    }
+
+    private fun exposureText(s: State): String {
+        val ev = s.exposure * s.exposureStep
+        return if (s.exposure == 0) "0" else String.format(Locale.US, "%+.1f", ev)
+    }
+
+    /** 变焦的几档：最小值不到 1 才有超广角那一档，3 和 10 不超过最大值才显示。选中的那一档显示实际倍数。 */
+    private fun renderZoom(s: State) {
+        val next = buildList {
+            if (s.zoomLo < 0.99f) add(s.zoomLo)
+            add(1f)
+            if (s.zoomHi >= 3f) add(3f)
+            if (s.zoomHi >= 10f) add(10f)
+        }
+        stops = next
+        val at = next.indexOfLast { s.zoom >= it - 0.005f }.coerceAtLeast(0)
+        fun number(v: Float): String {
+            val r = (v * 10).roundToInt() / 10f
+            return if (r == r.toInt().toFloat()) r.toInt().toString() else r.toString().removePrefix("0")
+        }
+        zoom.set(next.mapIndexed { i, stop ->
+            val shown = if (i == at) number(s.zoom) + "×" else number(stop)
+            Chips.Item(shown, a.getString(R.string.ocam_zoom_chip, number(if (i == at) s.zoom else stop)))
+        }, at, chipDp = 52f)
+        // 变焦过 1×、3×、10× 时轻轻震一下，和画面在同一帧
+        if (zoomSegment != -1 && at != zoomSegment && (root.touching || zoomTo.running)) zoom.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
+        zoomSegment = at
+    }
+
+    private fun onZoom(i: Int) {
+        val stop = stops.getOrNull(i) ?: return
+        val now = last?.zoom ?: 1f
+        zoomTo.set(ln(now))
+        zoomTo.go(ln(stop))
+    }
+
+    /** 工具排：拍照时是曝光、定时、画幅、网格、位置、安全、设置；录像时是画质、曝光、声音、防抖、网格、安全、设置。 */
+    private fun tools(s: State): List<ToolRow.Tool> {
+        fun t(id: String, icon: Int, name: Int, usable: Boolean = true, lit: Boolean = false): ToolRow.Tool {
+            val n = a.getString(name)
+            return ToolRow.Tool(id, icon, n, usable, lit, if (usable) n else a.getString(R.string.ocam_unsupported, n))
+        }
+        val exposure = t(EXPOSURE, R.drawable.ocam_ic_exposure, R.string.ocam_tool_exposure, s.exposureHi > s.exposureLo)
+        val grid = t(GRID, R.drawable.ocam_ic_grid, R.string.ocam_tool_grid)
+        val security = t(SECURITY, R.drawable.ocam_ic_security, R.string.ocam_tool_security, lit = s.guarded)
+        val settings = t(SETTINGS, R.drawable.ocam_ic_more, R.string.ocam_tool_settings)
+        return if (s.video) listOf(
+            t(QUALITY, R.drawable.ocam_ic_quality, R.string.ocam_tool_quality, s.qualities.isNotEmpty()), exposure,
+            t(SOUND, R.drawable.ocam_ic_sound, R.string.ocam_tool_sound), t(STEADY, R.drawable.ocam_ic_steady, R.string.ocam_tool_steady, s.eisOk), grid, security, settings)
+        else listOf(
+            exposure, t(TIMER, R.drawable.ocam_ic_timer, R.string.ocam_tool_timer), t(ASPECT, R.drawable.ocam_ic_aspect, R.string.ocam_tool_aspect, !s.videoOnly),
+            grid, t(LOCATION, R.drawable.ocam_ic_location, R.string.ocam_tool_location), security, settings)
+    }
+
+    /** 现在选中的工具：上次选的那个；没选过、或者这个模式下没有它、它用不了，就是第一个有选项的。 */
+    private fun current(s: State): String? {
+        val pickable = tools(s).filter { it.usable && it.id != SECURITY && it.id != SETTINGS }.map { it.id }
+        return tool?.takeIf { it in pickable } ?: pickable.firstOrNull()
+    }
+
+    private fun onTool(id: String) {
+        when (id) {
+            SECURITY -> Screens.security(a)
+            SETTINGS -> a.settingsDialog.findViewById<View>(R.id.more_settings)?.performClick()      // 上游自己的“更多设置”，录像时它会说现在不能开
+            else -> { tool = id; last?.let(::render) }
+        }
+    }
+
+    private fun renderOptions(s: State) {
+        val off = a.getString(R.string.ocam_off)
+        val on = a.getString(R.string.ocam_on)
+        fun pick(labels: List<String>, selected: Int) { options.showChips(); options.chips.set(labels.map { Chips.Item(it) }, selected) }
+        when (current(s)) {
+            EXPOSURE -> { options.slider.set(s.exposureLo, s.exposureHi, s.exposure); options.showSlider(a.getString(R.string.ocam_tool_exposure), exposureText(s)) }
+            TIMER -> pick(timerChoices.map { if (it == 0) off else a.getString(R.string.ocam_seconds, it) }, timerChoices.indexOf(s.timer))
+            ASPECT -> pick(listOf("4:3", "16:9"), if (s.wide) 1 else 0)
+            GRID -> pick(listOf(off, "3×3", "4×4", a.getString(R.string.ocam_grid_golden)), s.grid.ordinal)
+            LOCATION -> pick(listOf(a.getString(R.string.ocam_location_off), a.getString(R.string.ocam_location_on)), if (s.location) 1 else 0)
+            // 上游的名字是“1080p (FHD)”这样的：格子里只写前一半，读屏念全名
+            QUALITY -> { options.showChips(); options.chips.set(s.qualities.map { Chips.Item(it.substringBefore(" ("), it) }, s.quality) }
+            SOUND -> pick(listOf(off, on), if (s.audio) 1 else 0)
+            STEADY -> pick(listOf(off, on), if (s.eis) 1 else 0)
+            else -> pick(emptyList(), -1)
+        }
+    }
+
+    /** 选了一个选法：去点上游设置面板里对应的控件，它处理过的特殊情况（录像时不能改位置、没有闪光灯等）全都还在。 */
+    private fun onOption(i: Int) {
+        val s = last ?: return
+        val dialog = a.settingsDialog
+        when (current(s)) {
+            TIMER -> select(dialog.findViewById(R.id.timer_spinner), i)
+            QUALITY -> select(dialog.videoQualitySpinner, i)
+            ASPECT -> if ((i == 1) != s.wide) dialog.findViewById<ToggleButton>(R.id.aspect_ratio_toggle)?.let { it.isChecked = s.wide; it.performClick() }
+            GRID -> {
+                val want = CamConfig.GridType.entries.getOrNull(i) ?: return
+                val button = dialog.findViewById<View>(R.id.grid_toggle_option) ?: return
+                var tries = 0
+                while (cfg.gridType != want && tries++ < CamConfig.GridType.entries.size) button.performClick()      // 上游是点一下换一种
+            }
+            LOCATION -> if ((i == 1) != s.location) dialog.locToggle.let { it.isChecked = s.location; it.performClick() }
+            SOUND -> if ((i == 1) != s.audio) dialog.includeAudioToggle.let { if (it.isChecked != s.audio) it.isChecked = s.audio; it.performClick() }
+            // 防抖：上游听的是开关“变了”。开关的样子万一和设置对不上，先拨回去再拨过来，让它听得到
+            STEADY -> if ((i == 1) != s.eis) dialog.enableEISToggle.let { sw: MaterialSwitch -> if (sw.isChecked == (i == 1)) sw.isChecked = !sw.isChecked; sw.isChecked = (i == 1) }
+        }
+        later()
+    }
+
+    /** 上游的下拉框没有显示过，选了以后它不会自己通知，替它叫一声。 */
+    private fun select(spinner: Spinner?, i: Int) {
+        spinner ?: return
+        if (i !in 0 until (spinner.adapter?.count ?: 0)) return
+        spinner.setSelection(i)
+        spinner.onItemSelectedListener?.onItemSelected(spinner, null, i, i.toLong())
+    }
+
+    private fun onFlash(s: State) {
+        val dialog = a.settingsDialog
+        if (s.video) dialog.torchToggle.let { it.isChecked = s.torch; it.performClick() }
+        else dialog.findViewById<View>(R.id.flash_toggle_option)?.performClick()
+        later()
+    }
+
+    // ---------- 缩略图上的保护状态 ----------
+
+    private fun renderBadge(s: State) {
+        if (s.recording || s.qr) { badge.visibility = View.INVISIBLE; return }
+        badge.visibility = View.VISIBLE
+        val uri = s.thumb
+        if (uri == null) { badge.show(ThumbBadge.State.NONE, 0); badgeFor = null; return }
+        val staged = Engine.id(a, uri) != null                           // 还指着暂存：正在处理
+        if (staged) badge.show(ThumbBadge.State.WORKING, badge.count)
+        if (uri == badgeFor) return
+        badgeFor = uri
+        val item = cfg.lastCapturedItem ?: return
+        val name = if (item.type == ITEM_TYPE_IMAGE) IMAGE_NAME_PREFIX + item.dateString + ".jpg" else null
+        // 索引和暂存都在磁盘上：不在主线程读（F25 第 1 条）
+        status.execute {
+            val waiting = try { engine.waiting() } catch (e: RuntimeException) { 0 }
+            val kept = if (staged || name == null) null else try { engine.index.get(name)?.kept } catch (e: RuntimeException) { null }
+            a.runOnUiThread {
+                if (a.isDestroyed || badgeFor != uri) return@runOnUiThread
+                badge.show(when {
+                    staged -> ThumbBadge.State.WORKING
+                    kept == Kept.PROTECTED -> ThumbBadge.State.DONE
+                    kept == Kept.UNPROTECTED -> ThumbBadge.State.FAILED
+                    else -> ThumbBadge.State.NONE
+                }, waiting)
+            }
+        }
+    }
+
+    companion object {
+        const val EXPOSURE = "exposure"; const val TIMER = "timer"; const val ASPECT = "aspect"; const val GRID = "grid"; const val LOCATION = "location"
+        const val SECURITY = "security"; const val SETTINGS = "settings"; const val QUALITY = "quality"; const val SOUND = "sound"; const val STEADY = "steady"
+
+        private val status = Executors.newSingleThreadExecutor { r -> Thread(r, "ocam-status").apply { isDaemon = true } }
+
+        /** 相机界面建好以后叫一次。布局不是我们那一份（没有 ocam_top）就不接。 */
+        fun attach(a: MainActivity) {
+            if (a.findViewById<View?>(R.id.ocam_top) == null) return
+            val root = a.findViewById<View>(R.id.root)
+            if (root.getTag(R.id.ocam_top) == null) root.setTag(R.id.ocam_top, Chrome(a))
+        }
+
+        fun of(a: MainActivity): Chrome? = a.findViewById<View?>(R.id.root)?.getTag(R.id.ocam_top) as? Chrome
+    }
+}

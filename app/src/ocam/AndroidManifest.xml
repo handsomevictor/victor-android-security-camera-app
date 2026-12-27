@@ -62,6 +62,13 @@
             </intent-filter>
         </receiver>
 
+        <!-- “安全”页（F9）。不对外，只能从拍照界面的工具排进。 -->
+        <activity
+            android:name="app.ocam.ui.SecurityActivity"
+            android:exported="false"
+            android:label="@string/ocam_tool_security"
+            android:theme="@style/Theme.Ocam.List" />
+
         <!-- 自检页（F20）。不对外：正式版只能从 App 里进；调试版和试用版另有一个桌面图标（见 src/ocamDebug、src/ocamTrial）。 -->
         <activity
             android:name="app.ocam.ui.SelfTestActivity"

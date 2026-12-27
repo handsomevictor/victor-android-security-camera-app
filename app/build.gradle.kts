@@ -165,6 +165,7 @@ android {
 dependencies {
     // 我们用的库都写在这里，不动 gradle/libs.versions.toml。加了库要重新生成 gradle/verification-metadata.xml。
     "ocamImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")       // 跑 Pixel Seal 的两个网络
+    "ocamImplementation"("androidx.dynamicanimation:dynamicanimation:1.1.0")           // 弹簧动画（F25）。上游的界面库本来就带着这一版
     "ocamImplementation"("org.tukaani:xz:1.13")                                         // 补丁的压缩
     "ocamImplementation"("org.opencv:opencv:5.1.0")                                     // 裁剪定位（A6）：SIFT 和 MAGSAC++。和参考代码用的 opencv-python 是同一个版本
     // C2PA 签名和验证（A9）。它带的 OkHttp、按指纹的库、JNA 我们都用不到，不带进安装包：能联网的代码只有 net/Net.kt

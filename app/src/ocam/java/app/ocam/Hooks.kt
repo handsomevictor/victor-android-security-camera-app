@@ -13,6 +13,7 @@ import app.grapheneos.camera.ui.activities.MainActivity
 import app.grapheneos.camera.ui.activities.SecureMainActivity
 import app.ocam.pipeline.Engine
 import app.ocam.pipeline.Row
+import app.ocam.ui.Chrome
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -47,6 +48,7 @@ object Hooks {
         val app = context.applicationContext as Application
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, state: Bundle?) { if (a is MainActivity) screens.add(a) }
+            override fun onActivityPostCreated(a: Activity, state: Bundle?) { if (a is MainActivity) try { Chrome.attach(a) } catch (e: RuntimeException) { /* 样子接不上，相机照样能用 */ } }
             override fun onActivityDestroyed(a: Activity) { screens.remove(a) }
             override fun onActivityStarted(a: Activity) {}
             override fun onActivityResumed(a: Activity) {}

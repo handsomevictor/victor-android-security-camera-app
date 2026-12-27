@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 上游的文字的中文。上游只有英文；这里先放拍照界面上看得到的，其余的在 F21 补齐 -->
+<resources>
+    <string name="camera">照片</string>
+    <string name="video">视频</string>
+    <string name="portrait_mode">人像</string>
+    <string name="hdr_mode">HDR</string>
+    <string name="night_mode">夜景</string>
+    <string name="face_retouch_mode">美颜</string>
+    <string name="auto_mode">自动</string>
+    <string name="qr_scan_mode">扫码</string>
+</resources>

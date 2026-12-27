@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="63dp" android:height="63dp" android:gravity="center">
+        <shape android:shape="oval"><solid android:color="@color/ocam_camera_button"/></shape>
+    </item>
+    <item android:width="28dp" android:height="28dp" android:gravity="center">
+        <vector android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:strokeColor="@color/ocam_camera_text" android:strokeWidth="1.8" android:strokeLineJoin="round" android:strokeLineCap="round"
+                android:pathData="M8,3h8v3l-2,3v11a1,1 0 0 1 -1,1h-2a1,1 0 0 1 -1,-1V9L8,6z M12,12.5v2.5"/>
+        </vector>
+    </item>
+</layer-list>
