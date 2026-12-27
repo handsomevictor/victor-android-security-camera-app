@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 默认不联网。现在（第 2 步）App 里还没有任何联网的代码，所以安装包不该申请联网权限。
+ * 默认不联网。到第 3 步为止 App 里还没有任何联网的代码（签名用的库想联网时一律被拒绝），所以安装包不该申请联网权限。
  * 等第 7 步加上 app/ocam/net/Net.kt（检查更新、盖时间戳）时，这一条要跟着改成“只有 Net.kt 能联网”。
  */
 @RunWith(AndroidJUnit4::class)

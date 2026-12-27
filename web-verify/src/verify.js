@@ -31,11 +31,28 @@ const timeHash = t => sha256(utf8([t.phone, t.phone_auto ? '1' : '0', t.os_netwo
 const commit = (r, name, val) => sha256(cat(new Uint8Array([1]), r, u16(utf8(name).length), utf8(name), u32(utf8(val).length), utf8(val)));
 const FIELDS = ['name', 'user', 'place', 'phone', 'hwid', 'note', 'camera', 'origin'];
 
+// 公开记录只认一条：在当前声明里，或者在当前声明经 parentOf 一路指到的那个声明里（补时间戳会在外面再套一层）。和 sign_demo.py 的 find_record() 一样。
+// 不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。返回 { rec } 或 { forged: 原因 }；没有记录返回 {}。
+export function findRecord(store) {
+  const ms = store.manifests || {}, seen = []; let label = store.active_manifest, rec = null;
+  while (label && Object.hasOwn(ms, label) && !seen.includes(label)) {
+    seen.push(label); const got = (ms[label].assertions || []).filter(a => a.label === LABEL), ing = ms[label].ingredients || [];
+    if (got.length) { if (got.length > 1) return { forged: '一个声明里有两条公开记录' }; rec = got[0].data; break; }
+    label = ing.length === 1 && ing[0].relationship === 'parentOf' ? ing[0].active_manifest : null;
+  }
+  if (!rec) return Object.values(ms).some(m => (m.assertions || []).some(a => a.label === LABEL)) ? { forged: '公开记录不在签名管着的声明里' } : {};
+  if (Object.keys(ms).length !== seen.length) return { forged: '照片里有多余的声明' };
+  if (rec.v !== 1 || !Array.isArray(rec.commitments) || rec.commitments.length !== 8) return { forged: '公开记录的格式不对' };
+  if (typeof rec.signer !== 'string' || (rec.signer.match(/BEGIN CERTIFICATE/g) || []).length !== 1) return { forged: 'signer 里只能有一张证书' };   // 多放一张的话，信任锚两张都认，等于谁都能冒充
+  return { rec };
+}
+
 // published：你公布的指纹；tsaRoots：认可的时间戳机构根证书（PEM）；reveal：证据包里的 record.json，{项目: [随机数 base64, 内容]}
 export async function verify(file, { published = null, tsaRoots = null, reveal = null } = {}) {
   const type = file.type || 'image/jpeg'; let store = null;
   try { store = await read(file, type, tsaRoots ? { tsaTrust: { trustAnchors: tsaRoots } } : {}); } catch { /* 没有签名 */ }
-  const all = store ? Object.values(store.manifests) : [], rec = all.flatMap(m => m.assertions || []).find(a => a.label === LABEL)?.data;
+  const all = store ? Object.values(store.manifests) : [], { rec, forged } = store ? findRecord(store) : {};
+  if (forged) return { signed: true, untouched: false, signerProven: false, forged };       // 伪造的：里面写的时间、指纹一概不显示
   if (!rec) return { signed: false };
   const root = pemToDer(rec.signer), pub = rec.pq ? unb64(rec.pq.pub) : null, fp = fingerprint(root, pub), commitments = rec.commitments.map(unb64);
   const out = { signed: true, untouched: store.validation_state !== 'Invalid', fingerprint: fp, matchesPublished: published === null ? null : fp === published.trim().toLowerCase(), time: rec.time };

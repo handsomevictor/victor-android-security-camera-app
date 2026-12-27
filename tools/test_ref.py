@@ -332,6 +332,67 @@ def signatures():
             raise AssertionError("坏掉的时间戳网站不该成功：" + mode)
 
 
+def forgeries():                                        # 已知的两种伪造办法（tools/attacks.py），对有、没有第二把钥匙的身份都要认得出
+    import attacks
+    import sign_demo as S
+    import tsa_server
+    j = lambda n: os.path.join(TMP, n)                  # noqa: E731
+    url, roots = tsa_server.start()
+    blob, rec = R.seal(K, {"name": '"测试"'}, b"")
+    com = [base64.b64decode(c) for c in rec["commitments"]]
+    open(j("fcore.jpg"), "wb").write(R.put_segments(photo(1, 600, 800, 6, 2), blob))
+    now = S.time_statement("2026-12-25T11:02:33+01:00", True, "2026-12-25T10:02:33Z")
+    for me in (S.Identity(pq=False), S.Identity()):
+        S.sign_photo(me, j("fcore.jpg"), j("victim.jpg"), com, now)
+        ok = S.check(j("victim.jpg"), me.fingerprint)
+        assert ok["没改过"] and ok["签名者属实"] and ok["和公布的指纹一致"], "没动过的对照验不过，下面的“认得出”就不算数"
+        for name, forge in (("多塞一个声明", attacks.orphan), ("signer 里放两张证书", attacks.two_roots)):
+            open(j("forged.jpg"), "wb").write(forge(j("victim.jpg"), TMP))
+            try:
+                got = S.check(j("forged.jpg"), me.fingerprint)
+            except ValueError:
+                continue                                # 拒绝，对
+            raise AssertionError("%s 没认出来：%s" % (name, {k: got.get(k) for k in ("没改过", "签名者属实", "和公布的指纹一致", "手机时间（可以被更改）")}))
+        # 补过时间戳的照片外面多一层声明，记录在里面那层：这种合法的情况要照样认
+        S.add_timestamp(me, j("victim.jpg"), j("stamped.jpg"), url + "ok")
+        S.add_timestamp(me, j("stamped.jpg"), j("stamped2.jpg"), url + "ok")
+        for f in ("stamped.jpg", "stamped2.jpg"):
+            got = S.check(j(f), me.fingerprint, roots)
+            assert got["没改过"] and got["签名者属实"] and got["和公布的指纹一致"] and got["手机时间（可以被更改）"] == now["phone"], (f, got)
+    # 仓库里存着的那批样张（testdata/attacks/，手机上的测试用的就是它们）：对照的要验得过，伪造的要认得出
+    stored = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata", "attacks")
+    files = json.load(open(os.path.join(stored, "attacks.json"), encoding="utf-8"))["files"]
+    assert sum(f["genuine"] for f in files.values()) >= 2 and sum(not f["genuine"] for f in files.values()) >= 4, "testdata/attacks/ 里的样张不全，运行 uv run tools/attacks.py make"
+    for name, f in files.items():
+        try:
+            got = S.check(os.path.join(stored, name), f["fingerprint"])
+        except ValueError:
+            assert not f["genuine"], "对照的样张验不过：" + name
+            continue
+        assert f["genuine"] and got["没改过"] and got["签名者属实"] and got["和公布的指纹一致"] and got.get("第二签名", None) in ((True,) if f["pq"] else (None,)), "%s：%s" % (name, got)
+    # 找记录的规矩，用写出来的清单直接考：记录在当前声明里；经 parentOf 一路找到；这一串以外有别的声明、一个声明里两条记录、绕圈、两个来料，都不认
+    rec = {"v": 1, "commitments": [""] * 8}
+    a = lambda *x: {"assertions": [{"label": S.LABEL, "data": r} for r in x]}                        # noqa: E731
+    up = lambda *x: {"assertions": [], "ingredients": [{"relationship": "parentOf", "active_manifest": i} for i in x]}  # noqa: E731
+    assert S.find_record({"active_manifest": "A", "manifests": {"A": a(rec)}}) is rec
+    assert S.find_record({"active_manifest": "C", "manifests": {"A": a(rec), "B": up("A"), "C": up("B")}}) is rec
+    for bad in ({"active_manifest": "A", "manifests": {"X": a({"v": 1, "commitments": [""] * 8, "fake": 1}), "A": a(rec)}},
+                {"active_manifest": "A", "manifests": {"A": a(rec), "X": a(rec)}},
+                {"active_manifest": "A", "manifests": {"A": a(rec, rec)}},
+                {"active_manifest": "B", "manifests": {"A": up("B"), "B": up("A")}},
+                {"active_manifest": "B", "manifests": {"A": a(rec), "X": a(rec), "B": up("A", "X")}},
+                {"active_manifest": "B", "manifests": {"A": a(rec), "B": up("Z")}},
+                {"active_manifest": "B", "manifests": {"A": a(rec), "B": {"assertions": [], "ingredients": [{"relationship": "componentOf", "active_manifest": "A"}]}}},
+                {"manifests": {"A": a(rec)}},
+                {"active_manifest": "A", "manifests": {"A": a({"v": 2, "commitments": [""] * 8})}},
+                {"active_manifest": "A", "manifests": {"A": a({"v": 1, "commitments": [""] * 7})}}):
+        try:
+            S.find_record(bad)
+        except ValueError:
+            continue
+        raise AssertionError("不该认的清单被认了：%s" % json.dumps(bad)[:200])
+
+
 def vectors():                                          # tools/vectors.json 里的标准答案没有变
     v = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors.json"), encoding="utf-8"))
     s = json.dumps(v)
@@ -372,19 +433,27 @@ MUTANTS = [
     ("不认垫了 FF 的标记", "while b[p + 1] == 0xFF: p += 1", "pass"),
     ("第二签名没包含文件", 'b"ocam/pq/1" + sha(core)', 'b"ocam/pq/1"'),
     ("多塞的字节被悄悄扔掉", "return b\"\".join(out) + jpg[q:]", "return b\"\".join(out) + jpg[p:]")]
+# 验证的那一半在 sign_demo.py 里，也要考
+SIGN_MUTANTS = [
+    ("公开记录从所有声明里找", "rec = find_record(doc); root", 'rec = next(a["data"] for m in ms for a in m["assertions"] if a["label"] == LABEL); root'),
+    ("多余的声明也认", 'if set(ms) != set(seen): raise ValueError("照片里有多余的声明")', "pass"),
+    ("signer 里放几张证书都行", 'if len(cs) != 1 or pem.count("BEGIN CERTIFICATE") != 1: raise ValueError("signer 里只能有一张证书")', "pass"),
+    ("一个声明里两条记录也认", "rec = got[0] if len(got) == 1 else None; break", "rec = got[0]; break"),
+    ("来料不看是不是 parentOf", 'if i.get("relationship") == "parentOf"]', "]")]
 
 
 def mutate():
     import shutil
     import subprocess
     here, missed = os.path.dirname(os.path.abspath(__file__)), 0
-    src = open(here + "/ocam_ref.py", encoding="utf-8").read()
-    for name, old, new in MUTANTS:
+    todo = [(n, o, w, "ocam_ref.py") for n, o, w in MUTANTS] + [(n, o, w, "sign_demo.py") for n, o, w in SIGN_MUTANTS]
+    for name, old, new, which in todo:
+        src = open(here + "/" + which, encoding="utf-8").read()
         assert src.count(old) == 1, "参考代码变了，这一条要跟着改：" + name
         d = tempfile.mkdtemp()
-        for f in ("test_ref.py", "sign_demo.py", "tsa_server.py", "vectors.json"):
+        for f in ("test_ref.py", "ocam_ref.py", "sign_demo.py", "attacks.py", "tsa_server.py", "vectors.json"):
             shutil.copy(here + "/" + f, d)
-        open(d + "/ocam_ref.py", "w", encoding="utf-8").write(src.replace(old, new))
+        open(d + "/" + which, "w", encoding="utf-8").write(src.replace(old, new))
         r = subprocess.run([sys.executable, d + "/test_ref.py"], capture_output=True, text=True)
         hit = [x[4:40] for x in r.stdout.splitlines() if x.startswith("没过")]
         missed += not hit
@@ -398,7 +467,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["mutate"]:
         mutate()
     bad = 0
-    for name, f in [("标准答案没有变", vectors), ("签名：没改过、改一位、冒充、去掉第二签名、三种坏掉的时间戳网站", signatures), ("纠错在大噪声下的本事", ecc_power), *RULES]:
+    for name, f in [("标准答案没有变", vectors), ("签名：没改过、改一位、冒充、去掉第二签名、三种坏掉的时间戳网站", signatures), ("伪造：多塞一个声明、signer 里放两张证书都认得出，补过时间戳的照样认", forgeries), ("纠错在大噪声下的本事", ecc_power), *RULES]:
         t = time.time()
         try:
             f()

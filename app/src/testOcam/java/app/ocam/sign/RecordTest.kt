@@ -96,6 +96,86 @@ class RecordTest {
             try { TimeStatement.parse(JSONObject(bad)); throw AssertionError("应该拒绝：$bad") } catch (e: IllegalArgumentException) { /* 对 */ }
     }
 
+    @Test fun `时间说明里的三个时间必须真的是时间：不是的读不进来，读进来的算相差多少不会出错`() {
+        fun json(phone: String, net: String?, gnss: String?) = JSONObject().put("source", "phone_clock").put("changeable", true).put("phone", phone).put("phone_auto", true)
+            .put("os_network", net ?: JSONObject.NULL).put("gnss", gnss ?: JSONObject.NULL)
+        val phone = "2026-12-25T11:02:33+01:00"
+        val z = "2026-12-25T10:02:33Z"
+        assertEquals(0L, TimeStatement.parse(json(phone, z, z)).gapSeconds())
+        assertNull(TimeStatement.parse(json(phone, null, null)).gapSeconds())
+        for ((p, n, g) in listOf(Triple("昨天", z, z), Triple("2026-12-25T11:02:33", z, z), Triple("2026-13-25T11:02:33+01:00", z, z), Triple(phone, "x", null), Triple(phone, null, "2026-12-25"),
+            Triple(phone, "2026-12-25T10:02:33+01:00x", null), Triple("", null, null)))
+            try { TimeStatement.parse(json(p, n, g)); throw AssertionError("应该拒绝：$p $n $g") } catch (e: IllegalArgumentException) { /* 对 */ }
+    }
+
+    // 下面几条是第 3 步验收时发现的伪造办法：往别人签好的照片里多塞一个声明，里面放一条假记录
+    private val rec = """{"v":1,"commitments":["","","","","","","",""],"signer":"x","pq":null}"""
+    private fun has(vararg r: String) = """{"assertions":[${r.joinToString(",") { """{"label":"app.ocam.record","data":$it}""" }}]}"""
+    private fun up(vararg to: String) = """{"assertions":[{"label":"c2pa.actions.v2","data":{}}],"ingredients":[${to.joinToString(",") { """{"relationship":"parentOf","active_manifest":"$it"}""" }}]}"""
+    private fun store(active: String?, vararg m: Pair<String, String>) =
+        JSONObject("""{${if (active == null) "" else """"active_manifest":"$active","""}"manifests":{${m.joinToString(",") { "\"${it.first}\":${it.second}" }}}}""")
+
+    @Test fun `找公开记录：在当前声明里，或者经 parentOf 一路找到的，才认`() {
+        assertEquals("x", Record.find(store("A", "A" to has(rec)))!!.getString("signer"))
+        assertEquals("x", Record.find(store("C", "A" to has(rec), "B" to up("A"), "C" to up("B")))!!.getString("signer"))
+        assertEquals("x", Record.find(store("C", "C" to up("B"), "B" to up("A"), "A" to has(rec)))!!.getString("signer"))        // 清单里的先后顺序不算数
+        assertNull(Record.find(store("A", "A" to """{"assertions":[{"label":"c2pa.actions.v2","data":{}}]}""")))                  // 别的软件签的：没有记录
+        assertNull(Record.find(JSONObject("{}")))
+    }
+
+    @Test fun `找公开记录：多塞的声明、两条记录、绕圈、两个来料、格式不对，都不认`() {
+        val fake = """{"v":1,"commitments":["","","","","","","",""],"signer":"假的","pq":null}"""
+        val bad = mapOf(
+            "多塞一个声明，放在前面" to store("A", "X" to has(fake), "A" to has(rec)),
+            "多塞一个声明，放在后面" to store("A", "A" to has(rec), "X" to has(fake)),
+            "多塞一个没有记录的声明" to store("A", "A" to has(rec), "X" to up()),
+            "一个声明里两条记录" to store("A", "A" to has(rec, fake)),
+            "绕圈" to store("B", "A" to up("B"), "B" to up("A"), "X" to has(rec)),
+            "两个来料" to store("B", "A" to has(rec), "X" to has(fake), "B" to up("A", "X")),
+            "来料指到不存在的声明，记录在别处" to store("B", "A" to has(rec), "B" to up("Z")),
+            "来料不是 parentOf（是拼进来的素材）" to store("B", "A" to has(rec), "B" to up("A").replace("parentOf", "componentOf")),
+            "来料没写是什么关系" to store("B", "A" to has(rec), "B" to up("A").replace("\"relationship\":\"parentOf\",", "")),
+            "没写当前声明是哪个" to store(null, "A" to has(rec)),
+            "当前声明不存在" to store("Q", "A" to has(rec)),
+            "版本不是 1" to store("A", "A" to has(rec.replace("\"v\":1", "\"v\":2"))),
+            "承诺不是 8 个" to store("A", "A" to has(rec.replace("[\"\",", "["))),
+            "pq 写成了字符串" to store("A", "A" to has(rec.replace("\"pq\":null", "\"pq\":\"x\""))),
+            "记录不是一个对象" to store("A", "A" to """{"assertions":[{"label":"app.ocam.record","data":"x"}]}"""),
+        )
+        for ((name, s) in bad) try { Record.find(s); throw AssertionError("应该不认：$name") } catch (e: IllegalArgumentException) { /* 对 */ }
+    }
+
+    @Test fun `找公开记录：随便怎么拼的清单，认下来的那条一定在当前声明这一串里，而且整个文件里只有这一串`() = prop {
+        // 随机的清单：最多 5 个声明，每个随机带 0 到 2 条记录、0 到 2 个来料
+        var accepted = 0
+        var refused = 0
+        checkAll(3000, Arb.int(0, 4), Arb.byteArray(Arb.constant(20), Arb.byte())) { n, raw ->
+            val names = (0..n).map { "M$it" }
+            val recs = HashMap<String, Int>()
+            val ups = HashMap<String, List<String>>()
+            val body = names.mapIndexed { i, name ->
+                val count = (raw[i * 3].toInt() and 0xFF) % 3
+                val to = (0 until (raw[i * 3 + 1].toInt() and 0xFF) % 3).map { k -> names[((raw[i * 3 + 2].toInt() and 0xFF) + k) % names.size] }
+                recs[name] = count; ups[name] = to
+                val r = (0 until count).joinToString(",") { """{"label":"app.ocam.record","data":{"v":1,"commitments":["","","","","","","",""],"signer":"$name","pq":null}}""" }
+                name to """{"assertions":[$r],"ingredients":[${to.joinToString(",") { """{"relationship":"parentOf","active_manifest":"$it"}""" }}]}"""
+            }
+            val active = names[(raw[19].toInt() and 0xFF) % names.size]
+            val got = try { Record.find(store(active, *body.toTypedArray())) } catch (e: IllegalArgumentException) { refused++; return@checkAll }
+            if (got == null) { assertEquals(0, recs.values.sum()); return@checkAll }
+            accepted++
+            // 自己走一遍：从当前声明出发，每个声明只有一个来料，走到带记录的那个
+            val chain = ArrayList<String>()
+            var at = active
+            while (recs[at] == 0) { chain += at; assertEquals(1, ups[at]!!.size); at = ups[at]!![0] }
+            chain += at
+            assertEquals(at, got.getString("signer"))
+            assertEquals(1, recs[at])
+            assertEquals(names.toSet(), chain.toSet())
+        }
+        assertTrue("认的 $accepted 次，不认的 $refused 次：两种都要考到", accepted > 100 && refused > 100)
+    }
+
     @Test fun `公开记录的样子和 PLAN 5_4 一样；没有第二签名时 pq 是 null`() {
         val time = TimeStatement("2026-12-25T11:02:33+01:00", true, "2026-12-25T10:02:33Z", null)
         val com = (0 until 8).map { Base64.getEncoder().encodeToString(ByteArray(32) { _ -> it.toByte() }) }

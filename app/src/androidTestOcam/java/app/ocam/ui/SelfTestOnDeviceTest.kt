@@ -11,6 +11,7 @@ import app.grapheneos.camera.ScreenAwakeRule
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
@@ -68,6 +69,15 @@ class SelfTestOnDeviceTest {
         assertTrue(s.getLong("median_ms") > 0 && s.getInt("peak_total_mb") > 0)
         assertNotNull(json.getJSONObject("device").getString("model"))
         assertEquals(2, json.getJSONArray("first").length())
+        // 报告里要有钥匙和签名这一块（第 3 步加的）：钥匙放在哪里、每张签名用了多久、签完验得过
+        val signing = json.getJSONObject("signing")
+        assertFalse("自检里签名出错了：" + signing.optString("error"), signing.has("error"))
+        assertTrue(signing.getString("ec_where") in setOf("STRONGBOX", "TEE", "KEYSTORE"))
+        assertTrue(signing.getString("pq_where") in setOf("STRONGBOX", "TEE", "KEYSTORE", "WRAPPED", "NONE"))
+        assertTrue(signing.getString("c2pa").isNotEmpty())
+        assertTrue("没记下签名用了多久", s.getLong("sign_median_ms") > 0)
+        val first = json.getJSONArray("first")
+        for (i in 0 until first.length()) first.getJSONObject(i).let { assertTrue(it.getBoolean("signed_right")); assertTrue(it.getLong("sign_ms") > 0 && it.getInt("signed_bytes") > 0) }
     }
 
     private fun waitUntilStopped(seconds: Int) {

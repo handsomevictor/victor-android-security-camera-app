@@ -15,7 +15,10 @@ import app.ocam.mark.SIDE
 import app.ocam.mark.Segments
 import java.io.File
 import java.io.IOException
+import java.security.KeyPairGenerator
 import java.security.cert.CertificateFactory
+import java.security.spec.ECGenParameterSpec
+import java.time.Instant
 import java.util.Base64
 import org.json.JSONObject
 import org.junit.AfterClass
@@ -66,6 +69,30 @@ class SignOnDeviceTest {
     private fun seal(me: Identity?, jpg: ByteArray = asset(small), k: Keys = fakeKeys, embed: Embedder = goldenEmbed, mark: ByteArray = ct, time: TimeStatement = Clocks.statement(app)) =
         Sealer.photo(jpg, k, mark, fields, embed, time, me, work)
 
+    /**
+     * 不进钥匙库的一套钥匙。只给“签名自己查不查”这类测试用：可以故意做坏（证书过期、第二把钥匙签出来的不对）。
+     * 真的身份只能从 [Vault] 来。
+     */
+    private fun looseIdentity(certsMadeAt: Instant = Instant.now(), wrongPq: Boolean = false): Identity {
+        val ec = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+        val pq = SoftPq.generate()
+        val signWith = if (wrongPq) SoftPq.generate().pkcs8 else pq.pkcs8
+        return Identity(Certs.make(ec.public, ec.private, certsMadeAt), pq.pub, Where.KEYSTORE, Where.WRAPPED, 0, emptyList(), emptyList(), null, ec.private) { m -> SoftPq.sign(signWith, m) }
+    }
+
+    /** 系统自己有没有对过时，直接问系统，不经过我们的代码：拿它来考 [Clocks]。 */
+    private fun systemNetworkTime(): Instant? = try { android.os.SystemClock.currentNetworkTimeClock().instant() } catch (e: java.time.DateTimeException) { null }
+    private fun systemGnssTime(): Instant? = try { android.os.SystemClock.currentGnssTimeClock().instant() } catch (e: java.time.DateTimeException) { null }
+
+    private fun assertClose(want: Instant?, got: String?, what: String) {
+        if (want == null) { assertNull("$what：系统没有，我们却记了一个", got); return }
+        assertNotNull("$what：系统有，我们没记下来", got)
+        assertTrue("$what 差太多：系统 $want，我们记的 $got", kotlin.math.abs(java.time.Duration.between(want, Instant.parse(got)).seconds) <= 5)
+    }
+
+    private fun refused(jpg: ByteArray, what: String): IOException =
+        try { val v = C2pa.verify(jpg, work); throw AssertionError("$what：应该拒绝，结果 ok=${v.ok}，时间 ${v.time.phone}") } catch (e: IOException) { e }
+
     private fun sh(cmd: String) = ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(cmd)).use { String(it.readBytes()) }.trim()
 
     @Test fun signedPhoto_verifies_restores_andGoesToTheMacForChecking() {
@@ -86,9 +113,12 @@ class SignOnDeviceTest {
         assertEquals(64, me.fingerprint.length)
         assertEquals(me.fingerprint.substring(0, 2).toInt(16), me.keyNo)
         assertEquals(0, C2pa.netAttempts.get())                         // 签名和验证都没有想联网
+        // F7 第 2 条：系统自己对过的时间有就要记下来（直接问系统，不经过我们的代码）
+        assertClose(systemNetworkTime(), time.osNetwork, "系统网络时间")
+        assertClose(systemGnssTime(), time.gnss, "卫星时间")
 
         // F7-1：公开记录和 EXIF 里都写明时间可以被更改
-        val t = got.time!!.json()
+        val t = got.time.json()
         assertEquals(time.json().toString(), t.toString())
         assertTrue(t.getBoolean("changeable"))
         assertEquals("phone_clock", t.getString("source"))
@@ -184,9 +214,18 @@ class SignOnDeviceTest {
         assertEquals(me.pqWhere, again.pqWhere)
         if (hasPq) assertTrue(SoftPq.verify(me.pqPub!!, msg, again.signPq(msg)!!))
         assertTrue(C2pa.verify(seal(again).bytes, work).ok)
-        // 身份文件里没有私钥的明文
+        // 身份文件里没有私钥的明文：里面每一段 base64 都拿来当第二把私钥试一次，没有一段签得出验得过的签名
         val file = File(app.filesDir, "test-k/keys/identity.json")
         assertFalse(file.readText().contains("PRIVATE"))
+        fun noPlainKey(f: File, pub: ByteArray) {
+            val blobs = Regex("\"([A-Za-z0-9+/=]{100,})\"").findAll(f.readText().replace("\\/", "/")).map { Base64.getDecoder().decode(it.groupValues[1]) }.toList()
+            assertTrue("身份文件里没找到几段数据，这一条等于没考", blobs.size >= 3)
+            for (b in blobs) {
+                val sig = try { SoftPq.sign(b, msg) } catch (e: Exception) { null }
+                assertFalse("身份文件里有没加密的第二把私钥", sig != null && SoftPq.verify(pub, msg, sig))
+            }
+        }
+        if (me.pqWhere == Where.WRAPPED) noPlainKey(file, me.pqPub!!)
 
         // 钥匙库不给做第二把时（这里是测试里关掉）：退到软件钥匙，照样两个签名
         val soft = vault("soft", sdk = Vault.ML_DSA_SDK, keystorePq = false).identity()       // sdk 写死：Android 14 的模拟器上也走软件这条路
@@ -198,6 +237,7 @@ class SignOnDeviceTest {
         val softAgain = vault("soft", sdk = Vault.ML_DSA_SDK, keystorePq = false, fresh = false).identity()      // 包起来的软件钥匙，重新打开还解得开
         assertEquals(soft.fingerprint, softAgain.fingerprint)
         assertTrue(SoftPq.verify(soft.pqPub!!, msg, softAgain.signPq(msg)!!))
+        noPlainKey(File(app.filesDir, "test-soft/keys/identity.json"), soft.pqPub!!)
 
         // 生成到一半被打断（钥匙在，身份文件不在）：下次从头再来，不会卡住
         assertTrue(file.delete())
@@ -220,7 +260,119 @@ class SignOnDeviceTest {
         assertNotEquals(redo.fingerprint, after.identity().fingerprint)
         assertTrue(after.lost)
         assertTrue(C2pa.verify(seal(after.identity()).bytes, work).ok)
-        for (n in listOf("k", "soft")) vault(n).wipe()
+
+        // 身份文件读得进来、但里面的证书被改过：哪怕只差一个字节，指纹就不是原来公布的那个了。
+        // 不能悄悄接着用，也不能从此卡住：当成原来那一套没了，重新生成，留下记号
+        for ((what, spoil) in listOf<Pair<String, (JSONObject) -> Unit>>(
+            "根证书是一堆乱码" to { o -> o.put("root", Base64.getEncoder().encodeToString(ByteArray(300) { 7 })) },
+            "根证书的签名里改了一个字节" to { o -> o.put("root", Base64.getEncoder().encodeToString(Base64.getDecoder().decode(o.getString("root")).also { it[it.size - 5] = (it[it.size - 5].toInt() xor 1).toByte() })) },
+            "签名证书换成了根证书" to { o -> o.put("leaf", o.getString("root")) },
+            "证书是别的钥匙的" to { o -> looseIdentity().certs.let { c -> o.put("root", Base64.getEncoder().encodeToString(c.root.encoded)).put("leaf", Base64.getEncoder().encodeToString(c.leaf.encoded)) } },
+            "第二把公钥没了" to { o -> o.put("pq_pub", JSONObject.NULL) },
+        )) {
+            val v = vault("c")
+            val first = v.identity()
+            val f = File(app.filesDir, "test-c/keys/identity.json")
+            if (what.startsWith("第二把") && first.pqPub == null) continue
+            f.writeText(JSONObject(f.readText()).also(spoil).toString())
+            val next = vault("c", fresh = false)
+            val second = next.identity()                                // 不能抛异常：卡住就再也签不了名
+            assertNotEquals(what, first.fingerprint, second.fingerprint)
+            assertTrue("$what：没留下“签名身份换过”的记号", next.lost)
+            assertTrue(what, C2pa.verify(seal(second).bytes, work).ok)
+            assertEquals(what, second.fingerprint, vault("c", fresh = false).identity().fingerprint)        // 换过以后就稳定了
+        }
+        for (n in listOf("k", "soft", "c")) vault(n).wipe()
+    }
+
+    /** 第 3 步验收时发现的两种伪造办法。样张是 tools/attacks.py 用参考代码做的，在 testdata/attacks/。 */
+    @Test fun knownForgeries_areRefused_andTheUntouchedOnesStillVerify() {
+        val list = JSONObject(String(asset("attacks.json")))
+        val files = list.getJSONObject("files")
+        var genuine = 0
+        var forged = 0
+        for (name in files.keys()) {
+            val f = files.getJSONObject(name)
+            val jpg = asset(name)
+            if (f.getBoolean("genuine")) {
+                // 没动过的对照：电脑上的参考代码签的，手机上要验得过。它过不了，下面的“认得出”就不算数
+                val v = C2pa.verify(jpg, work)
+                assertTrue(name, v.ok)
+                assertEquals(name, f.getString("fingerprint"), v.fingerprint)
+                assertEquals(name, if (f.getBoolean("pq")) true else null, v.pq)
+                assertFalse(name, v.time.phone.startsWith("2019"))
+                genuine++
+            } else {
+                val e = refused(jpg, name)
+                assertTrue("$name：${e.message}", e.message!!.startsWith("伪造的"))
+                forged++
+            }
+        }
+        assertTrue("样张不全：对照 $genuine 张，伪造 $forged 张", genuine >= 2 && forged >= 4)
+        assertEquals(0, C2pa.netAttempts.get())
+    }
+
+    /** 外来的照片里，公开记录写成什么样的都可能有。验证只许干净地拒绝（IOException），不许冒出别的异常，更不许认下来。 */
+    @Test fun strangeRecords_areRefusedCleanly() {
+        val me = looseIdentity()
+        val core = Segments.stripC2pa(seal(null).bytes)
+        val time = Clocks.statement(app)
+        val good = Record.build(time, List(8) { Base64.getEncoder().encodeToString(ByteArray(32) { 1 }) }, me.certs.rootPem, null)
+        assertTrue("对照：没改的记录要验得过", C2pa.verify(C2pa.embed(me, core, good, work), work).ok)
+        fun changed(edit: (JSONObject) -> Unit) = JSONObject(good.toString()).also(edit)
+        val other = looseIdentity()
+        val cases = mapOf<String, JSONObject>(
+            "signer 不是证书" to changed { it.put("signer", "hello") },
+            "signer 是空的" to changed { it.put("signer", "") },
+            "signer 的证书是乱码" to changed { it.put("signer", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n") },
+            "signer 里两张证书，自己的在后" to changed { it.put("signer", other.certs.rootPem + me.certs.rootPem) },
+            "signer 里两张证书，自己的在前" to changed { it.put("signer", me.certs.rootPem + other.certs.rootPem) },
+            "signer 里同一张证书放两遍" to changed { it.put("signer", me.certs.rootPem + me.certs.rootPem) },
+            "signer 是数字" to changed { it.put("signer", 5) },
+            "没有 signer" to changed { it.remove("signer") },
+            "没有时间说明" to changed { it.remove("time") },
+            "手机时间不是时间" to changed { it.getJSONObject("time").put("phone", "昨天") },
+            "网络时间不是时间" to changed { it.getJSONObject("time").put("os_network", "x") },
+            "时间说明写着不能改" to changed { it.getJSONObject("time").put("changeable", false) },
+            "版本是 2" to changed { it.put("v", 2) },
+            "承诺只有 7 个" to changed { it.getJSONArray("commitments").remove(0) },
+            "承诺不是数组" to changed { it.put("commitments", "x") },
+            "pq 是一句话" to changed { it.put("pq", "x") },
+            "pq 里的公钥不是 base64" to changed { it.put("pq", JSONObject().put("alg", "ML-DSA-65").put("pub", "***").put("sig", "AAAA")) },
+            "pq 里没有公钥" to changed { it.put("pq", JSONObject().put("alg", "ML-DSA-65").put("sig", "AAAA")) },
+            "记录是空的" to JSONObject(),
+        )
+        for ((what, record) in cases) {
+            val jpg = try { C2pa.embed(me, core, record, work) } catch (e: IOException) { continue }       // 库自己就不肯签的，不用管
+            refused(jpg, what)
+        }
+        // 第二把公钥、第二签名的长度不对：读得进来，但第二签名判不对，整张不算数
+        for ((what, pq) in mapOf("公钥太短" to PqPart(ByteArray(10), ByteArray(SoftPq.SIG_BYTES)), "签名太短" to PqPart(me.pqPub!!, ByteArray(10)))) {
+            val v = C2pa.verify(C2pa.embed(me, core, Record.build(time, List(8) { Base64.getEncoder().encodeToString(ByteArray(32) { 1 }) }, me.certs.rootPem, pq), work), work)
+            assertEquals(what, false, v.pq)
+            assertFalse(what, v.ok)
+        }
+    }
+
+    /** F6 第 4 条：签完自己验一遍，验不过就不交出去。还有手机的钟不在证书有效期里时，说清楚原因。 */
+    @Test fun signing_checksItsOwnWork_andSaysWhenTheClockIsOutOfRange() {
+        val p = Photo.protect(asset(small), fakeKeys, ct, fields, goldenEmbed, exifNote = TimeStatement.EXIF_NOTE)
+        val time = Clocks.statement(app)
+        val before = work.list().orEmpty().toSet()
+        // 对照：好的一套钥匙，签得出来
+        assertTrue(C2pa.verify(C2pa.sign(looseIdentity(), p.final, p.record.commitments, time, work), work).ok)
+        // 第二把钥匙签出来的不对（钥匙坏了、包错了）：C2PA 的库看不出来，只有我们自己签完再验才知道
+        try {
+            C2pa.sign(looseIdentity(wrongPq = true), p.final, p.record.commitments, time, work)
+            throw AssertionError("第二签名不对的照片交出去了")
+        } catch (e: IOException) {
+            assertEquals("签完验证不过", e.message)
+        }
+        // 证书早就过期了（等于手机的钟比钥匙生成的时间晚了 24 年以上）
+        val expired = looseIdentity(certsMadeAt = Instant.parse("1990-01-01T00:00:00Z"))
+        try { C2pa.sign(expired, p.final, p.record.commitments, time, work); throw AssertionError("应该报钟不对") } catch (e: ClockOutOfRange) { /* 对 */ }
+        try { Sealer.photo(asset(small), fakeKeys, ct, fields, goldenEmbed, time, expired, work); throw AssertionError("应该报钟不对") } catch (e: ClockOutOfRange) { /* 对：接相机的地方要接住它，照片照常保存 */ }
+        assertEquals("签名失败以后留下了临时文件", before, work.list().orEmpty().toSet())
     }
 
     /** F8-3：清除 App 数据后导入恢复密钥，旧照片的锁盒和隐形水印都能读，新照片用新指纹。 */
@@ -306,6 +458,8 @@ class SignOnDeviceTest {
             val time = Clocks.statement(app)
             assertTrue(time.phone, time.phone.startsWith("2020-07-01T"))
             assertFalse(time.phoneAuto)
+            assertClose(systemNetworkTime(), time.osNetwork, "系统网络时间")       // 钟改了以后，系统自己对的时间不跟着变，有就要照样记下来
+            assertClose(systemGnssTime(), time.gnss, "卫星时间")
             File(out, "f72.txt").writeText("手机时间 ${time.phone}，系统网络时间 ${time.osNetwork}，卫星时间 ${time.gnss}，相差 ${time.gapSeconds()} 秒\n")
             if (time.osNetwork != null || time.gnss != null) {           // 系统自己对过时：差多少要算得出来，而且远超 2 分钟
                 val gap = time.gapSeconds()!!
@@ -315,8 +469,8 @@ class SignOnDeviceTest {
             val made = seal(me, time = time)                            // 时间不对也照样拍、照样签
             val got = C2pa.verify(made.bytes, work)
             assertTrue("时间改到钥匙生成之前，签名验不过了", got.ok)
-            assertEquals(time.phone, got.time!!.phone)
-            assertFalse(got.time!!.phoneAuto)
+            assertEquals(time.phone, got.time.phone)
+            assertFalse(got.time.phoneAuto)
             File(out, "f72.jpg").writeBytes(made.bytes)
         } finally {
             sh("cmd alarm set-time ${realNow + android.os.SystemClock.elapsedRealtime() - up}")

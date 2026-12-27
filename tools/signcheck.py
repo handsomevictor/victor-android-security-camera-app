@@ -13,6 +13,8 @@
   nopq.jpg   这台设备不支持第二签名时签的
   f72.jpg    手机的钟调到 2020 年时签的（F7-2）
   info.json  指纹和时间说明
+这些文件缺一个都算没过（down.jpg 例外：设备没有第二签名时本来就没有它）。
+还会拿手机签的照片现做两种已知的伪造（tools/attacks.py），参考代码必须认得出。
 全部通过退出码是 0。只打印结论和哈希，不打印照片内容。
 """
 import base64
@@ -25,13 +27,16 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import attacks                # noqa: E402
 import ocam_ref as R          # noqa: E402
 import sign_demo as S         # noqa: E402
+from c2pa import C2paError    # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C2PATOOL = ROOT / ".local/tools/c2patool/c2patool"
 NOTE = "Time from phone clock; it can be changed. 时间来自手机时钟，可以被更改。"
-problems = []
+BROKEN = (C2paError, ValueError, KeyError)              # 文件被改坏到读不出来、被认出是伪造的，参考代码抛的就是这几种；别的错是脚本自己的毛病，不能当成“验不过”
+problems, untested = [], []
 
 
 def expect(ok, what):
@@ -45,9 +50,21 @@ def three(path, fingerprint):
     return r["没改过"], r["签名者属实"], r.get("第二签名")
 
 
+def skip(what):
+    print("没测  " + what)
+    untested.append(what)
+
+
 def record(path):
-    store = json.loads(S.Reader(str(path), context=S.cfg()).json())["manifests"]
-    return next(a["data"] for m in store.values() for a in m["assertions"] if a["label"] == S.LABEL)
+    return S.find_record(json.loads(S.Reader(str(path), context=S.cfg()).json()))
+
+
+def refused(path, fingerprint):                         # 参考代码是不是拒绝了这个文件
+    try:
+        S.check(str(path), fingerprint)
+    except BROKEN:
+        return True
+    return False
 
 
 def find(data, needle, what):                           # 要改的那一处在文件的哪里；找不到就是这个脚本要跟着改
@@ -69,10 +86,13 @@ def main(folder):
     info = json.loads((d / "info.json").read_text(encoding="utf-8"))
     a, core = (d / "a.jpg").read_bytes(), (d / "core.jpg").read_bytes()
     fp = info["fingerprint"]
+    has_pq = info["pq_where"] != "NONE"                 # 这台设备有没有第二签名（Android 17 以下没有）
+    for name in ("fake.jpg", "nopq.jpg", "f72.jpg") + (("down.jpg",) if has_pq else ()):
+        expect((d / name).exists(), "文件夹里有 %s" % name)
     tmp = pathlib.Path(tempfile.mkdtemp(dir=os.environ.get("TMPDIR")))
     try:
         # F6-1：两种办法都验得过
-        expect(three(d / "a.jpg", fp) == (True, True, True), "F6-1 参考代码：没改过、签名者属实、第二签名都对，指纹和手机上显示的一致")
+        expect(three(d / "a.jpg", fp) == (True, True, True if has_pq else None), "F6-1 参考代码：没改过、签名者属实%s，指纹和手机上显示的一致" % ("、第二签名都对" if has_pq else "（这台设备没有第二签名）"))
         expect(S.check(str(d / "a.jpg"), fp)["和公布的指纹一致"] is True, "F6-1 指纹一致")
         if C2PATOOL.exists():
             rec = record(d / "a.jpg")
@@ -117,25 +137,37 @@ def main(folder):
             (tmp / "bad.jpg").write_bytes(x)
             try:
                 got = three(tmp / "bad.jpg", fp)
-                caught = not got[0] and (name in ("时间说明", "承诺", "证书") or got[2] is False)      # 画面、锁盒、EXIF 要两个签名各自都发现
-            except Exception:
+                caught = not got[0] and (name in ("时间说明", "承诺", "证书") or not has_pq or got[2] is False)      # 画面、锁盒、EXIF 要两个签名各自都发现
+            except BROKEN:
                 caught = True                           # 改坏到读不出来，也算验不过
             expect(caught, "F6-2 %s改 1 位，验不过" % name)
             if C2PATOOL.exists():                       # c2patool 连没改过的都不认时，它说“不对”不算数
                 expect(tool_ok and c2patool(tmp / "bad.jpg") in ("Invalid", "读不出来"), "F6-2 %s改 1 位，c2patool 也验不过" % name)
 
         # F6-3：别人的钥匙签的，贴上我们的证书
-        got = three(d / "fake.jpg", fp)
-        expect(got[1] is False and got[2] is False, "F6-3 别的钥匙签的、贴了我们的证书：签名者不属实，第二签名也不对")
+        if (d / "fake.jpg").exists():
+            got = three(d / "fake.jpg", fp)
+            expect(got[1] is False and (not has_pq or got[2] is False), "F6-3 别的钥匙签的、贴了我们的证书：签名者不属实%s" % ("，第二签名也不对" if has_pq else ""))
 
         # F6-5：第二签名被去掉
-        got = three(d / "down.jpg", fp)
-        expect(got[0] is True and got[1] is True and got[2] is False, "F6-5 留着第二把公钥、去掉第二签名：判第二签名被去掉了")
+        if not has_pq:
+            skip("F6-5 去掉第二签名：这台设备本来就没有第二签名")
+        elif (d / "down.jpg").exists():
+            got = three(d / "down.jpg", fp)
+            expect(got[0] is True and got[1] is True and got[2] is False, "F6-5 留着第二把公钥、去掉第二签名：判第二签名被去掉了")
 
         # F8-2：不支持第二签名的设备
         if (d / "nopq.jpg").exists():
             r = S.check(str(d / "nopq.jpg"), info["fingerprint_nopq"])
             expect(r["没改过"] and r["签名者属实"] and "第二签名" not in r and r["和公布的指纹一致"], "F8-2 不支持第二签名时：只有一个签名，照样验得过，指纹按没有第二把公钥算")
+
+        # 两种已知的伪造办法，拿手机签的照片现做。没有第二把钥匙的那张最要紧：假记录连指纹都对得上
+        for name, f in (("a.jpg", fp), ("nopq.jpg", info["fingerprint_nopq"])):
+            if not (d / name).exists():
+                continue
+            for what, forge in (("多塞一个声明、里面放假记录", attacks.orphan), ("signer 里放两张证书", attacks.two_roots)):
+                (tmp / "forged.jpg").write_bytes(forge(d / name, tmp))
+                expect(refused(tmp / "forged.jpg", f), "伪造 %s：%s，参考代码认得出" % (name, what))
 
         # F7-2：手机的钟调到 2020 年时签的。照片里记的是 2020 年，写明不是自动对时；签名在电脑上照样验得过
         if (d / "f72.jpg").exists():
@@ -144,11 +176,18 @@ def main(folder):
             expect(r["没改过"] and r["签名者属实"] and r.get("第二签名") in (None, True), "F7-2 钟调到 2020 年签的，电脑上验得过")
             if C2PATOOL.exists():
                 expect(c2patool(d / "f72.jpg") == "Valid", "F7-2 钟调到 2020 年签的，c2patool 也验得过")
+            other = t72.get("os_network") or t72.get("gnss")
+            if other:
+                import datetime
+                gap = (datetime.datetime.fromisoformat(t72["phone"]) - datetime.datetime.fromisoformat(other.replace("Z", "+00:00"))).total_seconds()
+                expect(gap < -120, "F7-2 照片里记了系统自己对的时间，和手机时间相差 %.0f 天，远超 2 分钟" % (-gap / 86400))
+            else:
+                skip("F7-2 相差多少：这台设备当时没有系统网络时间，也没有卫星时间")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if problems:
         sys.exit("有 %d 条没过：%s" % (len(problems), "；".join(problems)))
-    print("手机端签的照片，电脑上都验过了")
+    print("手机端签的照片，电脑上都验过了" + ("；%d 条没测，见上面" % len(untested) if untested else ""))
 
 
 if __name__ == "__main__":

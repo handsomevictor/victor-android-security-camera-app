@@ -15,7 +15,10 @@ import ocam_ref as R
 
 LABEL = "app.ocam.record"                               # 标签别以 .v1 结尾，会被当成版本号去掉
 b64 = lambda b: base64.b64encode(b).decode()
-der = lambda pem: x509.load_pem_x509_certificate(pem.encode()).public_bytes(ser.Encoding.DER)
+def der(pem):                                           # signer 里只能有正好一张证书：多放一张的话，指纹只算第一张，信任锚却两张都认，等于谁都能冒充
+    cs = x509.load_pem_x509_certificates(pem.encode())
+    if len(cs) != 1 or pem.count("BEGIN CERTIFICATE") != 1: raise ValueError("signer 里只能有一张证书")
+    return cs[0].public_bytes(ser.Encoding.DER)
 
 # ---------- 1. 钥匙和证书 ----------
 class Identity:                                         # 手机上两把私钥都在 AndroidKeyStore 里，取不出来。用 P-384，不用 P-256，原因见 PLAN.md 的 A9
@@ -71,9 +74,23 @@ def sign_video(me, src, dst, commitments, when, box=b""):        # 录完再签�
 def add_timestamp(me, src, dst, tsa): c2pa_sign(me, src, dst, None, tsa)     # 可选，要联网：给已经签好的文件补一个第三方时间戳
 
 # ---------- 4. 验证（网页 verify.js 是同样的顺序） ----------
+def find_record(doc):
+    """公开记录只认一条：在当前声明里，或者在当前声明经 parentOf 一路指到的那个声明里（补时间戳会在外面再套一层）。
+    不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。
+    所以这一串以外还有别的声明、这一串里有两条记录，一律不认，抛 ValueError。"""
+    ms, label, seen, rec = doc["manifests"], doc.get("active_manifest"), [], None
+    while label in ms and label not in seen:
+        seen.append(label); got = [a["data"] for a in ms[label].get("assertions", []) if a["label"] == LABEL]
+        if got: rec = got[0] if len(got) == 1 else None; break
+        up = [i.get("active_manifest") for i in ms[label].get("ingredients", []) if i.get("relationship") == "parentOf"]
+        label = up[0] if len(up) == 1 and len(ms[label].get("ingredients", [])) == 1 else None
+    if rec is None: raise ValueError("没有公开记录")
+    if set(ms) != set(seen): raise ValueError("照片里有多余的声明")
+    if rec.get("v") != 1 or len(rec.get("commitments") or []) != 8: raise ValueError("公开记录的格式不对")
+    return rec
 def check(p, published=None, tsa_roots=None):
-    r = Reader(p, context=cfg(tsa_roots=tsa_roots)); store = json.loads(r.json())["manifests"]; ms = store.values()
-    rec = next(a["data"] for m in ms for a in m["assertions"] if a["label"] == LABEL); root = der(rec["signer"]); pq = rec["pq"]
+    r = Reader(p, context=cfg(tsa_roots=tsa_roots)); doc = json.loads(r.json()); store = doc["manifests"]; ms = store.values()
+    rec = find_record(doc); root = der(rec["signer"]); pq = rec["pq"]
     out = {"没改过": r.get_validation_state() != "Invalid"}
     out["签名者属实"] = Reader(p, context=cfg(rec["signer"])).get_validation_state() == "Trusted"      # 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
     fp = R.fingerprint(root, base64.b64decode(pq["pub"]) if pq else b""); out["指纹"] = fp[:16]; out["和公布的指纹一致"] = None if published is None else fp == published

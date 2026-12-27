@@ -210,7 +210,7 @@ val ocamModels = tasks.register<OcamModels>("ocamModels") {
     models.from(listOf("pixelseal-embed.fp16.onnx", "pixelseal-extract.fp16.onnx").map { rootProject.file(".local/models/$it") })
 }
 
-// 模拟器上的测试要用的样张和标准答案：testdata/golden/ 和 tools/vectors.json，放进测试包。
+// 模拟器上的测试要用的样张和标准答案：testdata/golden/、testdata/attacks/（已知的伪造办法做的样张）和 tools/vectors.json，放进测试包。
 abstract class OcamTestAssets : DefaultTask() {
     @get:InputFiles abstract val files: ConfigurableFileCollection
     @get:OutputDirectory abstract val out: DirectoryProperty
@@ -220,7 +220,7 @@ abstract class OcamTestAssets : DefaultTask() {
     }
 }
 val ocamTestAssets = tasks.register<OcamTestAssets>("ocamTestAssets") {
-    files.from(rootProject.fileTree("testdata/golden"), rootProject.file("tools/vectors.json"))
+    files.from(rootProject.fileTree("testdata/golden"), rootProject.fileTree("testdata/attacks"), rootProject.file("tools/vectors.json"))
     files.from(rootProject.fileTree(".local/models") { include("wycheproof-*.json") })          // 公开的加密攻击样本，python3 tools/models.py fetch 下载的
 }
 androidComponents {

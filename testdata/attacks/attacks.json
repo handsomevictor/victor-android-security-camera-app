@@ -1,0 +1,36 @@
+{
+ "说明": "tools/attacks.py make 生成的。ok 开头的是没动过的对照，必须验得过；别的都是伪造的，必须认得出。fake_time 是伪造的记录里写的时间。",
+ "fake_time": "2019-01-01T00:00:00+00:00",
+ "files": {
+  "attack-ok.jpg": {
+   "genuine": true,
+   "fingerprint": "f5d954a2171b842d3a4ed1b43f29c30fb4bc5a63ebfef4ee3f92f2508a180a0a",
+   "pq": false
+  },
+  "attack-orphan.jpg": {
+   "genuine": false,
+   "fingerprint": "f5d954a2171b842d3a4ed1b43f29c30fb4bc5a63ebfef4ee3f92f2508a180a0a",
+   "pq": false
+  },
+  "attack-two-roots.jpg": {
+   "genuine": false,
+   "fingerprint": "f5d954a2171b842d3a4ed1b43f29c30fb4bc5a63ebfef4ee3f92f2508a180a0a",
+   "pq": false
+  },
+  "attack-ok-pq.jpg": {
+   "genuine": true,
+   "fingerprint": "af9f3ef604f9cf6d16a61f387299503ebec4a22d26ec67b84d452611cf9c1753",
+   "pq": true
+  },
+  "attack-orphan-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "af9f3ef604f9cf6d16a61f387299503ebec4a22d26ec67b84d452611cf9c1753",
+   "pq": true
+  },
+  "attack-two-roots-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "af9f3ef604f9cf6d16a61f387299503ebec4a22d26ec67b84d452611cf9c1753",
+   "pq": true
+  }
+ }
+}

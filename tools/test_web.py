@@ -50,6 +50,15 @@ def samples(d):                                         # [(情况, 文件, 网�
     thief.root, thief.pq_pub = me.root, me.pq_pub
     S.sign_photo(thief, j("core.jpg"), j("fake.jpg"), com, now)
     S.sign_video(me, j("core.jpg"), j("down.jpg"), com, now)                  # 借用 sign_video：它不带第二签名
+    import attacks                                                            # 已知的两种伪造办法，见 tools/attacks.py
+    Path(j("orphan.jpg")).write_bytes(attacks.orphan(j("a.jpg"), d))
+    Path(j("two.jpg")).write_bytes(attacks.two_roots(j("a.jpg"), d))
+    plain = S.Identity(pq=False)                                             # 没有第二把钥匙的身份：伪造的记录连指纹都对得上，最要紧
+    S.sign_photo(plain, j("core.jpg"), j("plain.jpg"), com, now)
+    Path(j("orphan0.jpg")).write_bytes(attacks.orphan(j("plain.jpg"), d))
+    Path(j("two0.jpg")).write_bytes(attacks.two_roots(j("plain.jpg"), d))
+    S.add_timestamp(me, j("late.jpg"), j("late2.jpg"), url + "ok")
+    forged = lambda why: {"signed": True, "untouched": False, "signerProven": False, "forged": why, "time": None, "fingerprint": None}     # noqa: E731
     r = base64.b64encode(R.unseal(T.K, blob)[0]["name"][0]).decode()          # 证据包 record.json 里“姓名”那一项的随机数
     fp, ok = me.fingerprint, {"untouched": True, "signerProven": True, "secondSignature": True}
     return [
@@ -64,6 +73,12 @@ def samples(d):                                         # [(情况, 文件, 网�
         ("没有签名", "core.jpg", {}, None, {"signed": False}),
         ("record.json 对得上", "a.jpg", {"reveal": {"name": [r, '"测试"']}}, {}, {**ok, "revealed": [True]}),
         ("record.json 对不上", "a.jpg", {"reveal": {"name": [r, '"别人"']}}, {}, {**ok, "revealed": [False]}),
+        ("盖过两次时间戳", "late2.jpg", {"published": fp, "tsaRoots": roots}, {"published": fp, "tsa_roots": roots}, {**ok, "matchesPublished": True, "stamps": 2}),
+        ("没有第二把钥匙的身份", "plain.jpg", {"published": plain.fingerprint}, {"published": plain.fingerprint}, {"untouched": True, "signerProven": True, "matchesPublished": True}),
+        ("伪造：多塞了一个声明", "orphan.jpg", {"published": fp}, None, forged("照片里有多余的声明")),
+        ("伪造：多塞了一个声明（没有第二把钥匙）", "orphan0.jpg", {"published": plain.fingerprint}, None, forged("照片里有多余的声明")),
+        ("伪造：signer 里放两张证书", "two.jpg", {"published": fp}, None, forged("signer 里只能有一张证书")),
+        ("伪造：signer 里放两张证书（没有第二把钥匙）", "two0.jpg", {"published": plain.fingerprint}, None, forged("signer 里只能有一张证书")),
     ]
 
 

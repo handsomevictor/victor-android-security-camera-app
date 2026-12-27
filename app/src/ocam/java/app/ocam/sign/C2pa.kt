@@ -59,11 +59,16 @@ object Sealer {
     }
 }
 
-/** 手机的钟不在证书的有效期里（早于 2000 年，或者比钥匙生成的时间晚了 24 年以上），签不了名。照片照常保存，只是没有签名。 */
+/** 手机的钟不在证书的有效期里（早于 2000 年，或者比钥匙生成的时间晚了 24 年以上），签不了名。[Sealer.photo] 会把它抛出去，接相机的地方按 F2 的“签名失败”处理。 */
 class ClockOutOfRange : IOException("手机时间不在证书的有效期里，签不了名")
 
-/** 验证的结果。四样都对才算数；第二签名在这台设备本来就没有时 pq 是 null。 */
-class Verdict(val intact: Boolean, val signerOk: Boolean, val pq: Boolean?, val fingerprint: String?, val time: TimeStatement?) {
+/**
+ * 验证的结果。
+ * - intact：从签名那一刻起没改过。signerOk：确实是照片里写的那张根证书的主人签的。pq：第二签名对不对；照片里本来就没有第二把钥匙时是 null。
+ * - ok：上面三样都没问题。**它不管这张根证书是谁的**：要知道是不是某个人拍的，调用的地方还得拿 fingerprint 和那个人公布的指纹比。
+ * - time 是照片里写的手机时间，可以被更改。
+ */
+class Verdict(val intact: Boolean, val signerOk: Boolean, val pq: Boolean?, val fingerprint: String, val time: TimeStatement) {
     val ok: Boolean get() = intact && signerOk && pq != false
 }
 
@@ -139,16 +144,19 @@ object C2pa {
         }
     }
 
-    /** 验证一张照片。没有签名、不是这个 App 签的、读不出来，都抛 IOException。 */
+    /** 验证一张照片。没有签名、不是这个 App 签的、读不出来、是已知的伪造办法做的，都抛 IOException；别的异常不会跑出来。 */
     fun verify(jpg: ByteArray, work: File): Verdict {
         work.mkdirs()
         val f = File.createTempFile("check", ".jpg", work)
         try {
             f.writeBytes(jpg)
             val first = read(f, null)
-            val record = findRecord(first) ?: throw IOException("不是这个 App 签的")
+            val record = try { Record.find(first) } catch (e: IllegalArgumentException) { throw IOException("伪造的：" + e.message, e) } ?: throw IOException("不是这个 App 签的")
             val rootPem = record.getString("signer")
-            val rootDer = Certs.fromPem(rootPem).single().encoded
+            // 只能有正好一张根证书：多放一张的话，指纹只算第一张，信任锚却两张都认，等于谁都能冒充
+            val roots = try { Certs.fromPem(rootPem) } catch (e: java.security.cert.CertificateException) { throw IOException("公开记录的格式不对", e) }
+            if (roots.size != 1 || Regex("BEGIN CERTIFICATE").findAll(rootPem).count() != 1) throw IOException("伪造的：signer 里只能有一张证书")
+            val rootDer = roots[0].encoded
             val intact = first.optString("validation_state") != "Invalid"
             // 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
             val signerOk = read(f, rootPem).optString("validation_state") == "Trusted"
@@ -161,7 +169,8 @@ object C2pa {
                 pqJson.isNull("sig") -> false                           // 照片里有第二把公钥，却没有第二签名：被人去掉了
                 else -> {
                     val com = record.getJSONArray("commitments").let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } }
-                    SoftPq.verify(pub!!, Record.pqMessage(Segments.stripC2pa(jpg), com, time.hash(), rootDer), d.decode(pqJson.getString("sig")))
+                    com.size == 8 && com.all { it.size == 32 } && pub!!.size == SoftPq.PUB_BYTES &&
+                        SoftPq.verify(pub, Record.pqMessage(Segments.stripC2pa(jpg), com, time.hash(), rootDer), d.decode(pqJson.getString("sig")))
                 }
             }
             return Verdict(intact, signerOk, pq, Record.fingerprint(rootDer, pub), time)
@@ -181,12 +190,4 @@ object C2pa {
             throw IOException(if (e.message.orEmpty().contains("ManifestNotFound")) "没有签名" else "签名读不出来", e)
         }
 
-    private fun findRecord(store: JSONObject): JSONObject? {
-        val manifests = store.optJSONObject("manifests") ?: return null
-        for (key in manifests.keys()) {
-            val a = manifests.getJSONObject(key).optJSONArray("assertions") ?: continue
-            for (i in 0 until a.length()) a.getJSONObject(i).let { if (it.optString("label") == Record.LABEL) return it.getJSONObject("data") }
-        }
-        return null
-    }
 }

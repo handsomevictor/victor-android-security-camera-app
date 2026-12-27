@@ -74,8 +74,9 @@ class KeyRingTest {
             val ring = KeyRing(File(d, "recovery.json"), wrap)
             val mine = ring.current()
             val distinct = old.distinctBy { it.hex() }.filterNot { it.contentEquals(mine) }
-            for (rk in old) ring.import(rk)
-            assertFalse(ring.import(old[0]) && old[0].let { o -> distinct.none { it.contentEquals(o) } })
+            val seen = hashSetOf(mine.hex())
+            for (rk in old) assertEquals("没见过的才算导入了", seen.add(rk.hex()), ring.import(rk))
+            for (rk in old + mine) assertFalse("重复导入不算", ring.import(rk))
             assertArrayEquals(mine, ring.current())
             assertEquals(1 + distinct.size, ring.size)
             val all = KeyRing(File(d, "recovery.json"), wrap).all()      // 重新打开也一样

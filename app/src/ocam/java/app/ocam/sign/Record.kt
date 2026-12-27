@@ -62,7 +62,13 @@ class TimeStatement(val phone: String, val phoneAuto: Boolean, val osNetwork: St
             val text = { name: String -> o.opt(name).let { if (it == null || it == JSONObject.NULL) null else it as? String ?: throw IllegalArgumentException("时间说明的格式不对") } }
             val phone = requireNotNull(text("phone")) { "时间说明的格式不对" }
             val auto = o.opt("phone_auto") as? Boolean ?: throw IllegalArgumentException("时间说明的格式不对")
-            return TimeStatement(phone, auto, text("os_network"), text("gnss"))
+            val t = TimeStatement(phone, auto, text("os_network"), text("gnss"))
+            try {                                                       // 三个时间都要真的是时间：外来的照片里写什么的都有，后面算相差多少时不能出错
+                OffsetDateTime.parse(t.phone); t.osNetwork?.let(Instant::parse); t.gnss?.let(Instant::parse)
+            } catch (e: java.time.DateTimeException) {
+                throw IllegalArgumentException("时间说明的格式不对")
+            }
+            return t
         }
     }
 }
@@ -89,6 +95,43 @@ object Record {
 
     /** 指纹给人看的样子：4 个字符一组。 */
     fun groups(fingerprint: String): String = fingerprint.uppercase().chunked(4).joinToString(" ")
+
+    /**
+     * 从 C2PA 的库读出来的清单里找公开记录。和 tools/sign_demo.py 的 find_record() 一样。
+     * 只认一条：在当前声明里，或者在当前声明经 parentOf 一路指到的那个声明里（补时间戳会在外面再套一层）。
+     * 不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假的记录（假的时间、假的承诺）。
+     * 没有记录返回 null；这一串以外还有别的声明、一个声明里两条记录、格式不对，抛 IllegalArgumentException。
+     */
+    fun find(store: JSONObject): JSONObject? {
+        val manifests = store.optJSONObject("manifests") ?: return null
+        val seen = LinkedHashSet<String>()
+        var label: String? = store.optString("active_manifest").ifEmpty { null }
+        var record: JSONObject? = null
+        while (label != null && manifests.has(label) && seen.add(label)) {
+            val m = manifests.optJSONObject(label) ?: break
+            val got = records(m)
+            if (got.isNotEmpty()) {
+                require(got.size == 1) { "一个声明里有两条公开记录" }
+                record = got[0]
+                break
+            }
+            val up = m.optJSONArray("ingredients")
+            label = if (up != null && up.length() == 1 && up.optJSONObject(0)?.optString("relationship") == "parentOf") up.optJSONObject(0)?.optString("active_manifest")?.ifEmpty { null } else null
+        }
+        if (record == null) {
+            require(manifests.keys().asSequence().none { k -> manifests.optJSONObject(k)?.let(::records)?.isNotEmpty() == true }) { "公开记录不在签名管着的声明里" }
+            return null
+        }
+        require(manifests.length() == seen.size) { "照片里有多余的声明" }
+        require(record.opt("v") == 1 && record.optJSONArray("commitments")?.length() == 8) { "公开记录的格式不对" }
+        require(record.isNull("pq") || record.opt("pq") is JSONObject) { "公开记录的格式不对" }
+        return record
+    }
+
+    private fun records(manifest: JSONObject): List<JSONObject> {
+        val a = manifest.optJSONArray("assertions") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("label") == LABEL }.map { it.optJSONObject("data") ?: throw IllegalArgumentException("公开记录的格式不对") }
+    }
 
     /** commitments 是 8 个 base64，顺序固定（Lockbox.FIELDS）；rootPem 是根证书。 */
     fun build(time: TimeStatement, commitments: List<String>, rootPem: String, pq: PqPart?): JSONObject {

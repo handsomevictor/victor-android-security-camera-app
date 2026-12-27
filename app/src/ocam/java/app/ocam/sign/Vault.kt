@@ -142,20 +142,27 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
         var wrapped: ByteArray? = null
         var pqNote: String? = "系统低于 Android 17"
         if (sdk >= ML_DSA_SDK) {
+            // 钥匙库这条路要从头到尾走通才算数：生成、取出公钥、试签一次、用软件验得过。
+            // 哪一步不行都退到软件钥匙；不然等到拍照时才发现签不了，那时已经没有退路
             val tried = runCatching {
                 check(keystorePq) { "测试里关掉了" }
-                KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA_65, PROVIDER).apply {
+                val pair = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA_65, PROVIDER).apply {
                     initialize(KeyGenParameterSpec.Builder(ALIAS_PQ, KeyProperties.PURPOSE_SIGN).setAttestationChallenge(challenge).build())
                 }.generateKeyPair()
+                val pub = SoftPq.raw(pair.public.encoded)
+                val probe = "ocam".toByteArray()
+                val sig = Signature.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA).run { initSign(pair.private); update(probe); sign() }
+                check(SoftPq.verify(pub, probe, sig)) { "试签验不过" }
+                pair to pub
             }
             val hard = tried.getOrNull()
             pqNote = tried.exceptionOrNull()?.let { "钥匙库不支持：" + it.javaClass.simpleName }     // 只记是哪一类错，不记错误里的字
             if (hard != null) {
-                pqPub = SoftPq.raw(hard.public.encoded)
-                pqWhere = where(hard.private)
+                pqPub = hard.second
+                pqWhere = where(hard.first.private)
                 pqBirth = store.getCertificateChain(ALIAS_PQ).orEmpty().map { it.encoded }
             } else {
-                if (store.containsAlias(ALIAS_PQ)) store.deleteEntry(ALIAS_PQ)
+                runCatching { store.deleteEntry(ALIAS_PQ) }
                 val soft = SoftPq.generate(random)
                 pqPub = soft.pub
                 pqWhere = Where.WRAPPED
@@ -178,32 +185,50 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
     }
 
     /**
-     * 确实没有了（文件坏了，或者钥匙库里的钥匙不在了）返回 null，调用的地方会重新生成一套。
+     * 确实没有了（文件坏了、证书和钥匙对不上，或者钥匙库里的钥匙不在了）返回 null，调用的地方会重新生成一套。
      * 钥匙还在、只是这一次没取出来，或者文件是新版本写的：抛 IOException。这两种不能当成没有，否则会把还能用的钥匙删掉。
+     * “钥匙不在了”只看 getKey 返回 null：钥匙库出错时它会抛异常，而 containsAlias 出错时也返回 false，不能拿来判断。
      */
-    private fun load(): Identity? = try {
-        val o = JSONObject(file.readText())
-        if (o.getInt("v") != 1) throw IOException("钥匙的文件是新版本写的，这一版读不了")
-        if (!store.containsAlias(ALIAS_EC)) return null
-        val d = Base64.getDecoder()
-        val list = { name: String -> o.getJSONArray(name).let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } } }
-        val ecKey = store.getKey(ALIAS_EC, null) as? PrivateKey ?: throw IOException("签名钥匙暂时取不出来")
-        val pqWhere = Where.valueOf(o.getString("pq_where"))
-        val pqPub = if (o.isNull("pq_pub")) null else d.decode(o.getString("pq_pub"))
-        val pq: ((ByteArray) -> ByteArray)? = when (pqWhere) {
-            Where.NONE -> null
-            Where.WRAPPED -> if (!store.containsAlias(ALIAS_WRAP)) return null else d.decode(o.getString("pq_wrapped")).let { sealed -> { m: ByteArray -> wrap.open(sealed).let { key -> try { SoftPq.sign(key, m) } finally { key.fill(0) } } } }
-            else -> if (!store.containsAlias(ALIAS_PQ)) return null else (store.getKey(ALIAS_PQ, null) as? PrivateKey ?: throw IOException("第二把签名钥匙暂时取不出来")).let { key -> { m: ByteArray -> Signature.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA).run { initSign(key); update(m); sign() } } }
+    private fun load(): Identity? {
+        val o = try { JSONObject(file.readText()) } catch (e: org.json.JSONException) { return null }
+        try {
+            if (o.getInt("v") != 1) throw IOException("钥匙的文件是新版本写的，这一版读不了")
+            val d = Base64.getDecoder()
+            val list = { name: String -> o.getJSONArray(name).let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } } }
+            val ecKey = store.getKey(ALIAS_EC, null) as? PrivateKey ?: return null
+            val pqWhere = Where.valueOf(o.getString("pq_where"))
+            val pqPub = if (o.isNull("pq_pub")) null else d.decode(o.getString("pq_pub"))
+            val pq: ((ByteArray) -> ByteArray)? = when (pqWhere) {
+                Where.NONE -> null
+                Where.WRAPPED -> {
+                    if (store.getKey(ALIAS_WRAP, null) == null) return null
+                    val sealed = d.decode(o.getString("pq_wrapped"));
+                    { m: ByteArray -> wrap.open(sealed).let { key -> try { SoftPq.sign(key, m) } finally { key.fill(0) } } }
+                }
+                else -> {
+                    val key = store.getKey(ALIAS_PQ, null) as? PrivateKey ?: return null;
+                    { m: ByteArray -> Signature.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA).run { initSign(key); update(m); sign() } }
+                }
+            }
+            if ((pqWhere == Where.NONE) != (pqPub == null) || (pqPub != null && pqPub.size != SoftPq.PUB_BYTES)) return null
+            // 两张证书要和钥匙库里那把钥匙对得上，签名都要对。文件里哪怕只坏一个字节，指纹就不是原来公布的那个了，不能悄悄接着用
+            val certs = try { Certs.Pair(Certs.parse(d.decode(o.getString("root"))), Certs.parse(d.decode(o.getString("leaf")))) } catch (e: java.security.cert.CertificateException) { return null }
+            val pub = store.getCertificate(ALIAS_EC)?.publicKey ?: return null
+            val sound = try {
+                certs.root.verify(pub); certs.leaf.verify(pub)
+                certs.root.publicKey.encoded.contentEquals(pub.encoded) && certs.leaf.publicKey.encoded.contentEquals(pub.encoded) &&
+                    certs.root.basicConstraints >= 0 && certs.leaf.basicConstraints < 0          // 根证书是能签发证书的那张，签名证书不是：两张不能放反、不能是同一张
+            } catch (e: java.security.GeneralSecurityException) { false }
+            if (!sound) return null
+            return Identity(certs, pqPub, Where.valueOf(o.getString("ec_where")), pqWhere, o.getLong("created"), list("ec_birth"), list("pq_birth"),
+                if (o.isNull("pq_note")) null else o.getString("pq_note"), ecKey, pq)
+        } catch (e: org.json.JSONException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            return null
+        } catch (e: java.security.GeneralSecurityException) {
+            throw IOException("签名钥匙暂时取不出来", e)
         }
-        if (pqWhere != Where.NONE && pqPub == null) null
-        else Identity(Certs.Pair(Certs.parse(d.decode(o.getString("root"))), Certs.parse(d.decode(o.getString("leaf")))), pqPub,
-            Where.valueOf(o.getString("ec_where")), pqWhere, o.getLong("created"), list("ec_birth"), list("pq_birth"), if (o.isNull("pq_note")) null else o.getString("pq_note"), ecKey, pq)
-    } catch (e: org.json.JSONException) {
-        null
-    } catch (e: IllegalArgumentException) {
-        null
-    } catch (e: java.security.GeneralSecurityException) {
-        throw IOException("签名钥匙暂时取不出来", e)
     }
 
     private fun where(key: PrivateKey): Where = try {
