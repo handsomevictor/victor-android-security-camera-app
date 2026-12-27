@@ -114,7 +114,7 @@ class Engine private constructor(private val app: Context) {
         val name = IMAGE_NAME_PREFIX + id + format
         try {
             recovered.await()
-            if (stage.dir.usableSpace < MIN_FREE) { bare(name, taken.time, "space"); return null }
+            if (stage.dir.usableSpace < minFree) { bare(name, taken.time, "space"); return null }
             val prefs = Prefs(app)
             val meta = JSONObject().put("name", name).put("taken", taken.time).put("storage", storage).put("state", Pipeline.STAGED)
             meta.put("time", Clocks.statement(app, taken.toInstant(), ZoneId.systemDefault()).let {
@@ -175,6 +175,9 @@ class Engine private constructor(private val app: Context) {
 
     /** 只有测试才用：先别处理，让照片停在“处理中”。改回 false 以后要自己叫一次 [kick]。 */
     @Volatile var paused = false
+
+    /** 暂存所在的盘剩得比这个少就不收。能改是为了测试：不用真的把盘写满。 */
+    @Volatile var minFree = MIN_FREE
 
     /** 把能处理的都处理掉，等它做完。返回还剩几张要以后再试。不能在主线程上叫。 */
     fun drain(): Int = worker.submit(Callable { work() }).get()

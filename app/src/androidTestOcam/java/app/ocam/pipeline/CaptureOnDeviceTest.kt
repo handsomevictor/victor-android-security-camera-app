@@ -94,6 +94,7 @@ class CaptureOnDeviceTest {
 
     @After fun after() {
         engine.paused = false
+        engine.minFree = Engine.MIN_FREE
         for (id in engine.stage.all()) engine.stage.remove(id)
         for (r in engine.index.all()) if (r.name !in rowsBefore) engine.index.remove(r.name)
         for (uri in added().values) resolver.delete(uri, null, null)
@@ -210,6 +211,35 @@ class CaptureOnDeviceTest {
                 runCatching { scenario.onActivity { it.camConfig.switchMode(CameraMode.CAMERA) } }
             }
             assertEquals("录像存下来一个", 1, added().keys.count { it.endsWith(".mp4") })
+        }
+    }
+
+    /**
+     * F2-4 的一半：暂存所在的盘快满了（这里是把门槛调高，不是真的写满），按快门不崩，
+     * 照片照上游的做法直接进相册，索引里记“未保护”和原因。真的把盘写满要等 emu.py 有了 fill 命令。
+     */
+    @Test fun whenStorageIsNearlyFull_photoGoesStraightToTheAlbum_markedUnprotected() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ready(scenario)
+            engine.minFree = Long.MAX_VALUE
+            var before: Uri? = null
+            scenario.onActivity { before = it.camConfig.lastCapturedItem?.uri; it.captureButton.performClick() }
+            waitUntil(scenario, "照片存下来了", 30_000) { it.camConfig.lastCapturedItem?.uri.let { u -> u != null && u != before } }
+            assertEquals("不进暂存", emptyList<String>(), engine.stage.all())
+            val photos = added().filterKeys { it.endsWith(".jpg") }
+            assertEquals("相册里正好一张", 1, photos.size)
+            val (name, uri) = photos.entries.single()
+            scenario.onActivity { assertEquals("缩略图指着相册里的这一张", uri.lastPathSegment, it.camConfig.lastCapturedItem!!.uri.lastPathSegment) }
+            val row = engine.index.get(name)
+            assertNotNull("索引里要记一行", row)
+            assertEquals(Kept.UNPROTECTED, row!!.kept); assertFalse(row.signed); assertEquals("space", row.error)
+            val bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
+            assertFalse("上游存的原图，不带签名", Segments.walk(bytes).any { it.marker == 0xEB })
+            assertEquals("不带锁盒", 0, Segments.get(bytes).size)
+            // 盘有地方了，下一张照常保护
+            engine.minFree = Engine.MIN_FREE
+            ready(scenario)
+            shootAndCheck(scenario, "空间够了以后") { it.captureButton.performClick() }
         }
     }
 

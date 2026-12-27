@@ -20,6 +20,7 @@ import app.grapheneos.camera.capturer.DEFAULT_MEDIA_STORE_CAPTURE_PATH
 import app.grapheneos.camera.util.removePendingFlagFromUri
 import app.ocam.Hooks
 import app.ocam.Prefs
+import app.ocam.crypto.RecoveryText
 import app.ocam.crypto.hex
 import app.ocam.crypto.sha256
 import app.ocam.mark.Exif
@@ -376,6 +377,43 @@ class PipelineOnDeviceTest {
             if (off == "watermark") assertArrayEquals("没加水印，系数一个不动", Jpg(jpg).use { it.coefficients() }, Jpg(core).use { it.coefficients() })
             assertFalse("相机写的 EXIF 里的位置不能留在成品里", Segments.walk(bytes).count { it.marker == 0xE1 } != 1)
         }
+    }
+
+    /**
+     * F4-4：名字、用户名、备注、硬件号码、位置都填上，处理一张好的、一张处理不了的（会记错误），
+     * 然后把整台设备的日志翻一遍：这些内容和恢复密钥一个字都不能出现。
+     */
+    @Test fun afterProcessing_theLogHasNoNameLocationHardwareNumberOrKey() {
+        val since = "%.3f".format(java.util.Locale.US, System.currentTimeMillis() / 1000.0)
+        val canary = "canary-" + java.util.UUID.randomUUID()
+        android.util.Log.i("ocam-test", canary)
+        prefs.setText("name", "Zqxname7719测名"); prefs.setText("user", "uzr7719marker"); prefs.setText("note", "note7719marker 备注")
+        prefs.setText("imei1", "490154203237518"); prefs.setText("serial", "SN7719MARK")
+        val where = Location("gps").apply { latitude = 37.123457; longitude = -122.765432; accuracy = 8f; altitude = 5.0; time = base }
+        val whole = asset("real.jpg")
+        send(0, whole, where)
+        send(1, whole.copyOf(whole.size * 2 / 3), where)
+        waitDone()
+        assertEquals(Kept.PROTECTED, engine.index.get(name(0))!!.kept)
+        assertEquals(Kept.UNPROTECTED, engine.index.get(name(1))!!.kept)
+        val place = JSONObject(Keychain.ring(app).open(Segments.get(Segments.stripC2pa(read(album().getValue(name(0))))))!!.opened.box.getValue("place").value)
+        assertEquals("位置确实写进锁盒了", 37.123457, place.getDouble("lat"), 1e-9)
+
+        fun log() = android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand("logcat -d -T $since")).use { String(it.readBytes()) }.lowercase().replace("-", "")
+        assertTrue("日志没读到：连自己刚写的那一行都找不到", canary.replace("-", "") in log())
+        val secrets = LinkedHashMap<String, String>()
+        secrets["名字"] = "Zqxname7719"; secrets["名字（中文）"] = "测名"; secrets["用户名"] = "uzr7719marker"; secrets["备注"] = "note7719marker"
+        secrets["IMEI"] = "490154203237518"; secrets["序列号"] = "SN7719MARK"; secrets["纬度"] = "37.1234"; secrets["经度"] = "122.7654"
+        for ((i, rk) in Keychain.ring(app).all().withIndex()) {
+            secrets["恢复密钥 $i（十六进制）"] = rk.hex()
+            secrets["恢复密钥 $i（Base64）"] = android.util.Base64.encodeToString(rk, android.util.Base64.NO_WRAP).trimEnd('=')
+            secrets["恢复密钥 $i（抄写用的文字）"] = RecoveryText.of(rk).removePrefix("OCK1-")
+        }
+        fun found() = log().let { l -> secrets.filterValues { it.lowercase().replace("-", "") in l }.keys }      // 只报是哪一类，不把内容打出来；横线去掉再比
+        assertEquals("日志里出现了不该有的", emptySet<String>(), found())
+        // 这个查法真的查得到：故意把名字写进日志，要被发现
+        android.util.Log.i("ocam-test", "Zqxname7719")
+        assertEquals(setOf("名字"), found())
     }
 
     /** F9-2：全部关掉，拍出的照片和上游一样，只多 EXIF 里的时间说明。 */
