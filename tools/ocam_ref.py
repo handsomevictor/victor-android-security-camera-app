@@ -242,12 +242,23 @@ def same_photo(rgb, original, code, k, extract):        # code 是图库里那�
 
 # ---------- 7b. 第二签名（抗量子）和指纹 ----------
 def strip_c2pa(jpg):                                    # 去掉 C2PA 段（APP11），得到签名前的文件，逐字节相同；别的字节一个都不丢，连垫的 FF 也留着，这样多塞一个字节也验不过
+    # 头的结构不对就抛 ValueError，三处（这里、手机端 Segments.walk、网页 stripC2pa）查的是同一套：FFD8 开头；每段以 FF 开头；
+    # 图像数据之前不该有 00、01、D0 到 D9 这些标记；段的长度至少是 2，不能伸到文件外面；必须走得到图像数据。考题在 rules.json 的 strips 里
+    bad = ValueError("JPEG 的结构不对")
+    if jpg[:2] != b"\xff\xd8": raise bad
     out, p = [jpg[:2]], 2
-    while True:
-        q = p
-        while jpg[p + 1] == 0xFF: p += 1
-        if jpg[p + 1] == 0xDA: return b"".join(out) + jpg[q:]
-        n = struct.unpack(">H", jpg[p + 2:p + 4])[0] + 2; out.append(jpg[q:p] if jpg[p + 1] == 0xEB else jpg[q:p + n]); p += n
+    try:
+        while True:
+            q = p
+            if jpg[p] != 0xFF: raise bad
+            while jpg[p + 1] == 0xFF: p += 1
+            m = jpg[p + 1]
+            if m == 0xDA: return b"".join(out) + jpg[q:]
+            if m in (0, 1) or 0xD0 <= m <= 0xD9: raise bad
+            n = struct.unpack(">H", jpg[p + 2:p + 4])[0] + 2
+            if n < 4 or p + n > len(jpg): raise bad
+            out.append(jpg[q:p] if m == 0xEB else jpg[q:p + n]); p += n
+    except (IndexError, struct.error): raise bad from None
 def pq_message(core, commitments, time_hash, root_der): return b"ocam/pq/1" + sha(core) + b"".join(commitments) + time_hash + sha(root_der)
 def fingerprint(root_der, pq_pub): return sha(b"ocam/id/1" + sha(root_der) + (sha(pq_pub) if pq_pub else bytes(32))).hex()   # 发到区块链的就是它
 

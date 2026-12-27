@@ -3,7 +3,7 @@
 # dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois", "jpeglib", "pillow"]
 # ///
 # sign_demo.py：签名、时间说明、可选的联网时间戳、验证。用法：python sign_demo.py photo.jpg [video.mp4]
-import base64, datetime, json, os, re, shutil, sys, tempfile
+import base64, datetime, json, os, re, shutil, struct, sys, tempfile
 from c2pa import Builder, C2paBuilderIntent as I, C2paDigitalSourceType as S, C2paSigningAlg as A, Context, Reader, Settings, Signer
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -15,19 +15,73 @@ import ocam_ref as R
 
 LABEL = "app.ocam.record"                               # 标签别以 .v1 结尾，会被当成版本号去掉
 b64 = lambda b: base64.b64encode(b).decode()
+def _tlv(b):
+    """严格的 DER：把一层里的各项拆成 [(标签, 内容, 连头带内容)]。长度的写法不是最短的、对不上，抛 ValueError。"""
+    out, p = [], 0
+    while p < len(b):
+        if p + 2 > len(b): raise ValueError("DER 不对")
+        n, head = b[p + 1], 2
+        if n >= 0x80:
+            k = n - 0x80
+            if not 1 <= k <= 3 or p + 2 + k > len(b) or b[p + 2] == 0: raise ValueError("DER 不对")
+            n = int.from_bytes(b[p + 2:p + 2 + k], "big"); head += k
+            if n < 0x80: raise ValueError("DER 不对")
+        if p + head + n > len(b): raise ValueError("DER 不对")
+        out.append((b[p], b[p + head:p + head + n], b[p:p + head + n])); p += head + n
+    return out
+def _uint(x, most):                                     # DER 里的正整数：不是 0，写法最短，不超过 most 个字节
+    t, c, _ = x
+    return t == 2 and 1 <= len(c) <= most and c[0] < 0x80 and (c[0] != 0 or (len(c) > 1 and c[1] >= 0x80))
+def _when(x):                                           # 证书里的时间：2049 年以前 YYMMDDHHMMSSZ，2050 年以后 YYYYMMDDHHMMSSZ，真有这一刻
+    t, c, _ = x
+    m = re.fullmatch(rb"([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z" if t == 0x17 else rb"([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z", c) if t in (0x17, 0x18) else None
+    if not m: return False
+    y, mo, d, h, mi, sec = (int(v) for v in m.groups())
+    if t == 0x17: y += 1900 if y >= 50 else 2000
+    elif y < 2050: return False
+    return real_time(y, mo, d, h, mi, sec)
+def real_time(y, mo, d, h, mi, sec):                    # 真有这一天、这一刻
+    days = [31, 29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    return 1 <= mo <= 12 and 1 <= d <= days[mo - 1] and h <= 23 and mi <= 59 and sec <= 59
+_ALG = bytes.fromhex("300a06082a8648ce3d040303")                                             # ecdsa-with-SHA384
+_NAME = bytes.fromhex("3016311430120603550403") + b"\x0c\x0bDevice Root"                     # CN=Device Root
+_SPKI = bytes.fromhex("3076301006072a8648ce3d020106052b8104002203620004")                    # P-384 的公钥，后面跟 96 个字节
+_EXTS = [bytes.fromhex(x) for x in ("30120603551d130101ff040830060101ff020100",              # 能签发证书，下面不能再有一级
+                                    "300e0603551d0f0101ff040403020106",                      # 用途：签证书、签吊销表
+                                    "301d0603551d0e04160414", "301f0603551d23041830168014")] # 自己的钥匙编号、签发者的钥匙编号，后面各跟 20 个字节
+def root_shape(d):
+    """d 是不是这个 App 做出来的那种根证书，逐字节照模板对：版本、序号、算法、名字、有效期、P-384 公钥、四个扩展项、签名，一项不多一项不少。
+    不靠各家的证书解析库来判断“是不是一张证书”：手机、电脑、浏览器里的库松紧不一样，同一个文件会得出不同的结论。
+    手机端的 Record.rootShape、网页的 rootShape 是同一个模板，考题在 testdata/attacks/rules.json 的 signers 里。"""
+    try:
+        (t, body, _), = _tlv(d)
+        tbs, alg, sig = _tlv(body)
+        ver, serial, alg1, issuer, valid, subject, spki, ext = _tlv(tbs[1])
+        t1, t2 = _tlv(valid[1])
+        (st, sq, _), = _tlv(sig[1][1:])
+        r, s_ = _tlv(sq)
+        (et, es, _), = _tlv(ext[1])
+        e = [x[2] for x in _tlv(es)]
+        return (t == 0x30 and tbs[0] == 0x30 and ver[2] == bytes.fromhex("a003020102") and _uint(serial, 20) and alg1[2] == _ALG and issuer[2] == _NAME
+                and valid[0] == 0x30 and _when(t1) and _when(t2) and subject[2] == _NAME and spki[2][:len(_SPKI)] == _SPKI and len(spki[2]) == len(_SPKI) + 96
+                and ext[0] == 0xA3 and et == 0x30 and len(e) == 4 and e[0] == _EXTS[0] and e[1] == _EXTS[1]
+                and e[2][:-20] == _EXTS[2] and e[3][:-20] == _EXTS[3] and len(e[2]) == len(_EXTS[2]) + 20 and e[2][-20:] == e[3][-20:]
+                and alg[2] == _ALG and sig[0] == 3 and sig[1][:1] == b"\0" and st == 0x30 and _uint(r, 49) and _uint(s_, 49))
+    except (ValueError, IndexError):
+        return False
 def der(pem):
-    """signer 必须是正好一张证书的 PEM，除了空白一个字都不能多。返回这张证书的 DER；不是就抛 ValueError。
+    """signer 必须是正好一张根证书的 PEM，除了空白一个字都不能多，证书是 root_shape() 说的那种。返回它的 DER；不是就抛 ValueError。
     为什么这么严：C2PA 的库读信任锚时不看标签，任何 -----BEGIN xxx----- 段都算一张证书。只数“BEGIN CERTIFICATE”有几个的话，
     别人在后面夹一段标签不一样的，指纹照旧算第一张，信任锚却两张都认，等于谁都能冒充。"""
     m = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) else None
     if not m: raise ValueError("signer 不是正好一张证书")
     text = re.sub(r"[ \t\r\n]", "", m.group(1))            # 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
-    try: d = base64.b64decode(text, validate=True); same = x509.load_der_x509_certificate(d).public_bytes(ser.Encoding.DER) == d
+    try: d = base64.b64decode(text, validate=True)
     except ValueError: raise ValueError("signer 不是正好一张证书") from None
-    if not same or b64(d) != text: raise ValueError("signer 不是正好一张证书")       # 证书后面不能跟着别的字节，base64 也不能有第二种写法
+    if b64(d) != text or not root_shape(d): raise ValueError("signer 不是正好一张证书")       # base64 不能有第二种写法；证书后面不能跟着别的字节
     return d
 def root_pem(d):                                          # 交给 C2PA 的库当信任锚的，永远是用 DER 重新写出来的这一份，不是记录里的原文
-    return x509.load_der_x509_certificate(d).public_bytes(ser.Encoding.PEM).decode()
+    t = b64(d); return "-----BEGIN CERTIFICATE-----\n" + "".join(t[i:i + 64] + "\n" for i in range(0, len(t), 64)) + "-----END CERTIFICATE-----\n"
 
 # ---------- 1. 钥匙和证书 ----------
 class Identity:                                         # 手机上两把私钥都在 AndroidKeyStore 里，取不出来。用 P-384，不用 P-256，原因见 PLAN.md 的 A9
@@ -57,7 +111,7 @@ NOTE_EN = ("This time comes from the phone's clock. It can be changed, so on its
 def time_statement(phone, auto, os_network=None, gnss=None):     # 后两个不联网也能拿到：SystemClock.currentNetworkTimeClock() / currentGnssTimeClock()
     return {"source": "phone_clock", "changeable": True, "phone": phone, "phone_auto": auto, "os_network": os_network, "gnss": gnss, "note_zh": NOTE_ZH, "note_en": NOTE_EN}
 
-def time_hash(t): return R.sha("|".join([t["phone"], "1" if t["phone_auto"] else "0", t["os_network"] or "", t["gnss"] or ""]).encode())
+def time_hash(t): return R.sha("|".join([t["phone"], "1" if t["phone_auto"] else "0", t.get("os_network") or "", t.get("gnss") or ""]).encode())
 
 # ---------- 3. 签名 ----------
 def cfg(anchor=None, tsa_roots=None, late=False):
@@ -86,19 +140,15 @@ def add_timestamp(me, src, dst, tsa): c2pa_sign(me, src, dst, None, tsa)     # �
 # ---------- 4. 验证（网页 verify.js 是同样的顺序） ----------
 PHONE_TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})([+-])([0-9]{2}):([0-9]{2})")     # 手机时间：到秒，带时区
 UTC_TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z")                                  # 系统网络时间、卫星时间：到秒，UTC
-def _real(m):                                           # 真有这一天、这一刻
-    y, mo, d, h, mi, sec = (int(x) for x in m.groups()[:6])
-    days = [31, 29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    return 1 <= mo <= 12 and 1 <= d <= days[mo - 1] and h <= 23 and mi <= 59 and sec <= 59
 def good_time(t):
     """时间说明的格式对不对。每一项的写法都是定死的，手机端的 TimeStatement.parse、网页的 goodTime 是同一个规矩。"""
     if not isinstance(t, dict) or t.get("source") != "phone_clock" or t.get("changeable") is not True or not isinstance(t.get("phone_auto"), bool): return False
     m = PHONE_TIME.fullmatch(t["phone"]) if isinstance(t.get("phone"), str) else None
-    if not m or not _real(m) or int(m.group(9)) > 59 or int(m.group(8)) * 60 + int(m.group(9)) > 18 * 60: return False      # 时区最多差 18 小时
+    if not m or not real_time(*(int(v) for v in m.groups()[:6])) or int(m.group(9)) > 59 or int(m.group(8)) * 60 + int(m.group(9)) > 18 * 60: return False      # 时区最多差 18 小时
     for x in (t.get("os_network"), t.get("gnss")):
         m = UTC_TIME.fullmatch(x) if isinstance(x, str) else None
-        if x is not None and not (m and _real(m)): return False
-    return True
+        if x is not None and not (m and real_time(*(int(v) for v in m.groups()))): return False
+    return t.get("note_zh") == NOTE_ZH and t.get("note_en") == NOTE_EN       # 两句固定的说明一个字都不能改：换成“已由第三方证明”也得认不出才行
 def raw(text, size):
     """记录里的 base64 只认标准写法（有补位、没有空白），解出来的长度要正好。不是就抛 ValueError。"""
     if not isinstance(text, str): raise ValueError("公开记录的格式不对")
@@ -145,19 +195,20 @@ def find_record(doc):
     return rec
 def check(p, published=None, tsa_roots=None):            # 文件读不出来抛 C2paError；公开记录不对、是已知的伪造办法做的，抛 ValueError；别的异常不会跑出来
     try: return _check(p, published, tsa_roots)
-    except (KeyError, TypeError, AttributeError) as e: raise ValueError("公开记录的格式不对") from e
+    except (KeyError, TypeError, AttributeError, IndexError, struct.error) as e: raise ValueError("公开记录或者文件的结构不对") from e
 def _check(p, published, tsa_roots):
     r = Reader(p, context=cfg(tsa_roots=tsa_roots)); doc = json.loads(r.json()); store = doc["manifests"]; ms = store.values()
     rec = find_record(doc)
     if rec is None: raise ValueError("没有公开记录")
     root = der(rec.get("signer")); pq = rec.get("pq")
-    out = {"没改过": r.get_validation_state() != "Invalid"}
+    out = {"没改过": r.get_validation_state() in ("Valid", "Trusted")}
     out["签名者属实"] = Reader(p, context=cfg(root_pem(root))).get_validation_state() == "Trusted"      # 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
     fp = R.fingerprint(root, base64.b64decode(pq["pub"]) if pq else b""); out["指纹"] = fp[:16]; out["和公布的指纹一致"] = None if published is None else fp == published
-    if pq and pq["sig"]:
-        msg = R.pq_message(R.strip_c2pa(open(p, "rb").read()), [base64.b64decode(c) for c in rec["commitments"]], time_hash(rec["time"]), root)
-        try: mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pq["pub"])).verify(base64.b64decode(pq["sig"]), msg); out["第二签名"] = True
-        except InvalidSignature: out["第二签名"] = False
+    if pq and pq.get("sig"):
+        try:                                                # 文件的头走不通，就没法知道第二签名签的是什么：算它不对，不算整个文件读不了
+            msg = R.pq_message(R.strip_c2pa(open(p, "rb").read()), [base64.b64decode(c) for c in rec["commitments"]], time_hash(rec["time"]), root)
+            mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pq["pub"])).verify(base64.b64decode(pq["sig"]), msg); out["第二签名"] = True
+        except (InvalidSignature, ValueError): out["第二签名"] = False
     elif pq and open(p, "rb").read(2) == b"\xff\xd8": out["第二签名"] = False      # 照片里有第二把公钥，却没有第二签名：被人去掉了。只有视频允许没有
     out["手机时间（可以被更改）"] = rec["time"]["phone"]
     v = r.get_validation_results(); groups = [v["activeManifest"]] + [g["validationDeltas"] for g in v.get("ingredientDeltas") or []]; got = []

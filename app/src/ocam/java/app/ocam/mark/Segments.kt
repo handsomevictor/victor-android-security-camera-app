@@ -44,10 +44,11 @@ object Segments {
      * 这样在成品里多塞一个字节也验不过。对应 tools/ocam_ref.py 的 strip_c2pa。
      */
     fun stripC2pa(jpg: ByteArray): ByteArray {
+        val segs = walk(jpg)                                            // 先走一遍：头的结构不对（连两个字节都没有也算）在这里抛 IOException
         val out = java.io.ByteArrayOutputStream(jpg.size)
         out.write(jpg, 0, 2)
         var from = 2
-        for (s in walk(jpg)) {
+        for (s in segs) {
             out.write(jpg, from, (if (s.marker == 0xEB) s.start else s.end) - from)
             from = s.end
         }

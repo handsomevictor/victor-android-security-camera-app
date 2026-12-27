@@ -61,12 +61,12 @@ class TimeStatement(val phone: String, val phoneAuto: Boolean, val osNetwork: St
         private val UTC_TIME = Regex(CLOCK + "Z")                                // 系统网络时间、卫星时间：到秒，UTC
 
         /** 真有这一天、这一刻。 */
-        private fun real(m: MatchResult): Boolean {
-            val (y, mo, d, h, mi) = m.groupValues.subList(1, 6).map { it.toInt() }
-            val sec = m.groupValues[6].toInt()
+        fun realTime(y: Int, mo: Int, d: Int, h: Int, mi: Int, sec: Int): Boolean {
             val days = intArrayOf(31, if (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
             return mo in 1..12 && d in 1..days[mo - 1] && h <= 23 && mi <= 59 && sec <= 59
         }
+
+        private fun real(m: MatchResult): Boolean = m.groupValues.subList(1, 7).map { it.toInt() }.let { v -> realTime(v[0], v[1], v[2], v[3], v[4], v[5]) }
 
         /**
          * 从公开记录里读回来。格式不对就抛 IllegalArgumentException。
@@ -84,6 +84,8 @@ class TimeStatement(val phone: String, val phoneAuto: Boolean, val osNetwork: St
             val utc = { name: String ->
                 if (o.isNull(name)) null else (o.opt(name) as? String)?.takeIf { x -> UTC_TIME.matchEntire(x)?.let(::real) == true } ?: throw bad
             }
+            // 两句固定的说明一个字都不能改：不查的话，别人换成“已由第三方证明”，界面照着显示就出事了
+            if (o.opt("note_zh") != NOTE_ZH || o.opt("note_en") != NOTE_EN) throw bad
             return TimeStatement(phone, auto, utc("os_network"), utc("gnss"))
         }
     }
@@ -193,10 +195,86 @@ object Record {
         val m = ONE_CERT.matchEntire(signer) ?: throw IllegalArgumentException("signer 不是正好一张证书")
         val text = m.groupValues[1].filterNot { it in " \t\r\n" }
         val der = try { Base64.getDecoder().decode(text) } catch (e: IllegalArgumentException) { throw IllegalArgumentException("signer 不是正好一张证书") }
-        val same = try { Certs.parse(der).encoded.contentEquals(der) } catch (e: java.security.cert.CertificateException) { false }
-        // 证书后面不能跟着别的字节，base64 也不能有第二种写法
-        require(same && Base64.getEncoder().encodeToString(der) == text) { "signer 不是正好一张证书" }
+        // base64 不能有第二种写法；证书要是这个 App 做出来的那种，后面不能跟着别的字节
+        require(Base64.getEncoder().encodeToString(der) == text && rootShape(der)) { "signer 不是正好一张证书" }
         return der
+    }
+
+    /** DER 里的一项：标签、内容、连头带内容。 */
+    private class Tlv(val tag: Int, val body: ByteArray, val all: ByteArray)
+
+    /** 严格的 DER：把一层里的各项拆出来。长度的写法不是最短的、对不上，抛 IllegalArgumentException。 */
+    private fun tlv(b: ByteArray): List<Tlv> {
+        val out = ArrayList<Tlv>()
+        var p = 0
+        while (p < b.size) {
+            require(p + 2 <= b.size)
+            var n = b[p + 1].toInt() and 0xFF
+            var head = 2
+            if (n >= 0x80) {
+                val k = n - 0x80
+                require(k in 1..3 && p + 2 + k <= b.size && b[p + 2].toInt() != 0)
+                n = (0 until k).fold(0) { acc, i -> acc * 256 + (b[p + 2 + i].toInt() and 0xFF) }
+                head += k
+                require(n >= 0x80)
+            }
+            require(p + head + n <= b.size)
+            out += Tlv(b[p].toInt() and 0xFF, b.copyOfRange(p + head, p + head + n), b.copyOfRange(p, p + head + n))
+            p += head + n
+        }
+        return out
+    }
+
+    /** DER 里的正整数：不是 0，写法最短，不超过 most 个字节。 */
+    private fun uint(x: Tlv, most: Int): Boolean {
+        val c = x.body
+        return x.tag == 2 && c.size in 1..most && c[0] >= 0 && (c[0].toInt() != 0 || (c.size > 1 && c[1] < 0))
+    }
+
+    private val CERT_TIME = Regex("([0-9]{2,4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z")
+
+    /** 证书里的时间：2049 年以前 YYMMDDHHMMSSZ，2050 年以后 YYYYMMDDHHMMSSZ，真有这一刻。 */
+    private fun certTime(x: Tlv): Boolean {
+        if ((x.tag != 0x17 || x.body.size != 13) && (x.tag != 0x18 || x.body.size != 15)) return false
+        val m = CERT_TIME.matchEntire(String(x.body, Charsets.ISO_8859_1)) ?: return false
+        val v = m.groupValues.drop(1).map { it.toInt() }
+        val y = if (x.tag == 0x17) v[0] + (if (v[0] >= 50) 1900 else 2000) else v[0]
+        return (x.tag == 0x17 || y >= 2050) && TimeStatement.realTime(y, v[1], v[2], v[3], v[4], v[5])
+    }
+
+    private fun hexBytes(s: String) = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    private val ALG = hexBytes("300a06082a8648ce3d040303")                                               // ecdsa-with-SHA384
+    private val NAME = hexBytes("3016311430120603550403") + byteArrayOf(0x0c, 0x0b) + Certs.ROOT_NAME.toByteArray()     // CN=Device Root
+    private val SPKI = hexBytes("3076301006072a8648ce3d020106052b8104002203620004")                      // P-384 的公钥，后面跟 96 个字节
+    private val EXTS = listOf("30120603551d130101ff040830060101ff020100",                                // 能签发证书，下面不能再有一级
+        "300e0603551d0f0101ff040403020106",                                                              // 用途：签证书、签吊销表
+        "301d0603551d0e04160414", "301f0603551d23041830168014").map(::hexBytes)                          // 自己的钥匙编号、签发者的钥匙编号，后面各跟 20 个字节
+
+    /**
+     * der 是不是这个 App 做出来的那种根证书，逐字节照模板对：版本、序号、算法、名字、有效期、P-384 公钥、四个扩展项、签名，一项不多一项不少。
+     * 和 sign_demo.py 的 root_shape()、网页的 rootShape 是同一个模板。不靠各家的证书解析库来判断“是不是一张证书”：
+     * 手机、电脑、浏览器里的库松紧不一样，同一个文件会得出不同的结论（第三轮验收时查出来的）。
+     */
+    fun rootShape(der: ByteArray): Boolean = try {
+        val top = tlv(der).single()
+        val (tbs, alg, sig) = tlv(top.body).also { require(it.size == 3) }
+        val f = tlv(tbs.body).also { require(it.size == 8) }                    // 版本、序号、算法、签发者、有效期、主体、公钥、扩展项
+        val times = tlv(f[4].body).also { require(it.size == 2) }
+        require(sig.body.isNotEmpty())
+        val pair = tlv(sig.body.copyOfRange(1, sig.body.size)).single()
+        val rs = tlv(pair.body).also { require(it.size == 2) }
+        val box = tlv(f[7].body).single()
+        val e = tlv(box.body).map { it.all }.also { require(it.size == 4) }
+        fun starts(x: ByteArray, head: ByteArray, more: Int) = x.size == head.size + more && head.indices.all { x[it] == head[it] }
+        top.tag == 0x30 && tbs.tag == 0x30 && f[0].all.contentEquals(hexBytes("a003020102")) && uint(f[1], 20) && f[2].all.contentEquals(ALG) && f[3].all.contentEquals(NAME) &&
+            f[4].tag == 0x30 && certTime(times[0]) && certTime(times[1]) && f[5].all.contentEquals(NAME) && starts(f[6].all, SPKI, 96) &&
+            f[7].tag == 0xA3 && box.tag == 0x30 && e[0].contentEquals(EXTS[0]) && e[1].contentEquals(EXTS[1]) && starts(e[2], EXTS[2], 20) && starts(e[3], EXTS[3], 20) &&
+            e[2].copyOfRange(e[2].size - 20, e[2].size).contentEquals(e[3].copyOfRange(e[3].size - 20, e[3].size)) &&
+            alg.all.contentEquals(ALG) && sig.tag == 3 && sig.body[0].toInt() == 0 && pair.tag == 0x30 && uint(rs[0], 49) && uint(rs[1], 49)
+    } catch (e: IllegalArgumentException) {
+        false
+    } catch (e: NoSuchElementException) {
+        false
     }
 
     private fun records(manifest: JSONObject): List<JSONObject> {

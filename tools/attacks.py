@@ -198,7 +198,8 @@ def rules(pem):
     """两条规矩的考题。pem 是 rules_pem() 给的证书。答案是照规矩手写的，不是跑出来的；make() 会核对参考代码和它一致。"""
     cut = lambda d: {k: v for k, v in d.items() if v is not ...}                                    # noqa: E731  值写成 ... 表示去掉这一项
     b = lambda n, fill=0: S.b64(bytes([fill]) * n)                                                  # noqa: E731
-    good_time = {"source": "phone_clock", "changeable": True, "phone": "2026-12-25T11:02:33+01:00", "phone_auto": True, "os_network": "2026-12-25T10:02:33Z", "gnss": None}
+    good_time = {"source": "phone_clock", "changeable": True, "phone": "2026-12-25T11:02:33+01:00", "phone_auto": True, "os_network": "2026-12-25T10:02:33Z", "gnss": None,
+                 "note_zh": S.NOTE_ZH, "note_en": S.NOTE_EN}
     good_pq = {"alg": "ML-DSA-65", "pub": b(S.PQ_PUB), "sig": b(S.PQ_SIG)}
 
     def rec(x="A", **kw):
@@ -346,6 +347,14 @@ def rules(pem):
         ("没写卫星时间", when(gnss=...), "A"),
         ("卫星时间的 Z 是小写", when(gnss="2026-12-25T10:02:31z"), "forged"),
         ("卫星时间是数组", when(gnss=[]), "forged"),
+        ("中文说明改成“已由第三方证明”", when(note_zh="这个时间已经由第三方证明。"), "forged"),
+        ("中文说明少一个句号", when(note_zh=S.NOTE_ZH[:-1]), "forged"),
+        ("没有中文说明", when(note_zh=...), "forged"),
+        ("中文说明是 null", when(note_zh=None), "forged"),
+        ("英文说明改了一个词", when(note_en=S.NOTE_EN.replace("does not prove", "proves")), "forged"),
+        ("没有英文说明", when(note_en=...), "forged"),
+        ("两句说明对调", when(note_zh=S.NOTE_EN, note_en=S.NOTE_ZH), "forged"),
+        ("时间说明里多出不认识的项", when(later="x"), "A"),
         ("记录里多出不认识的项", one(rec(box="AAAA", later={"a": 1})), "A"),
         ("记录是文字", one("x"), "forged"),
         ("记录是数组", one([]), "forged"),
@@ -362,7 +371,73 @@ def rules(pem):
     last = len(wrong_pad) - 1                                                                       # 最后一个字里有几位用不到，本来是 0；改成 1，解出来的字节不变
     loose_bits = body[:last] + abc[abc.index(body[last]) | 1] + body[last + 1:]
     assert loose_bits != body and base64.b64decode(loose_bits) == d
-    signers = [
+    # 证书里面的写法。根证书的样子是定死的（sign_demo.root_shape），下面把真证书拆开、改一处、再照 DER 的规矩拼回去
+    def enc(tag, content):
+        n = len(content)
+        size = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        return bytes([tag]) + (bytes([n]) if n < 0x80 else bytes([0x80 + len(size)]) + size) + content
+    (_, top, _), = S._tlv(d)
+    tbs, alg, sig = S._tlv(top)
+    parts = [x[2] for x in S._tlv(tbs[1])]                                                          # 版本、序号、算法、签发者、有效期、主体、公钥、扩展项
+    exts = [x[2] for x in S._tlv(S._tlv(S._tlv(parts[7])[0][1])[0][1])]
+    (_, pair, _), = S._tlv(sig[1][1:])
+    r, s_ = S._tlv(pair)
+
+    def cert(change=None, alg=alg[2], sig=sig[2], extra=b"", tail=b""):                             # change：{第几项: 换成什么}
+        mine = [(change or {}).get(i, x) for i, x in enumerate(parts)]
+        return block("CERTIFICATE", base64.b64encode(enc(0x30, enc(0x30, b"".join(mine) + extra) + alg + sig) + tail).decode())
+    assert base64.b64decode("".join(cert().splitlines()[1:-1])) == d, "拆开再拼回去，应该和原来一字不差"
+    serial = S._tlv(parts[1])[0][1]
+    ext = lambda items: enc(0xA3, enc(0x30, b"".join(items)))                                       # noqa: E731
+    null_alg = bytes.fromhex("300c06082a8648ce3d0403030500")
+    sig_of = lambda r_, s2, unused=b"\0", more=b"": enc(3, unused + enc(0x30, r_ + s2 + more))      # noqa: E731
+    shapes = [
+        ("证书：有效期写成手机端那样，2000 年起、2051 年止", cert({4: enc(0x30, enc(0x17, b"000101000000Z") + enc(0x18, b"20510817000000Z"))}), True),
+        ("证书：序号只有一个字节", cert({1: enc(2, b"\x05")}), True),
+        ("证书：序号前面多垫一个 0", cert({1: enc(2, b"\0" + serial)}), False),
+        ("证书：序号是 0", cert({1: enc(2, b"\0")}), False),
+        ("证书：序号是负数", cert({1: enc(2, b"\x80" + serial[1:])}), False),
+        ("证书：序号有 21 个字节", cert({1: enc(2, b"\x01" + bytes(20))}), False),
+        ("证书：序号的长度用了长的写法", cert({1: bytes([2, 0x81, len(serial)]) + serial}), False),
+        ("证书：里面的签名算法换了一种，外面的没换", cert({2: bytes.fromhex("300a06082a8648ce3d040302")}), False),
+        ("证书：自己的钥匙编号那一项换了名字", cert({7: ext(exts[:2] + [exts[2].replace(bytes.fromhex("0603551d0e"), bytes.fromhex("0603551d09"))] + exts[3:])}), False),
+        ("证书：签发者的钥匙编号那一项换了名字", cert({7: ext(exts[:3] + [exts[3].replace(bytes.fromhex("0603551d23"), bytes.fromhex("0603551d24"))])}), False),
+        ("证书：扩展项外面那一层的标记不对", cert({7: b"\xa2" + ext(exts)[1:]}), False),
+        ("证书：没有版本那一项（第 1 版）", cert({0: b""}), False),
+        ("证书：版本写成第 2 版", cert({0: bytes.fromhex("a003020101")}), False),
+        ("证书：签名算法带一个空参数", cert({2: null_alg}, alg=null_alg), False),
+        ("证书：里外两处签名算法不一样", cert(alg=bytes.fromhex("300a06082a8648ce3d040302")), False),
+        ("证书：签发者的名字差一个字", cert({3: parts[3][:-1] + b"d"}), False),
+        ("证书：主体的名字和签发者不一样", cert({5: parts[5][:-1] + b"d"}), False),
+        ("证书：名字的文字类型换了一种", cert({3: parts[3].replace(b"\x0c\x0bDevice", b"\x13\x0bDevice"), 5: parts[5].replace(b"\x0c\x0bDevice", b"\x13\x0bDevice")}), False),
+        ("证书：有效期是 13 月", cert({4: enc(0x30, enc(0x17, b"001301000000Z") + enc(0x18, b"20510817000000Z"))}), False),
+        ("证书：2050 年以前的时间用了四位年份的写法", cert({4: enc(0x30, enc(0x18, b"20000101000000Z") + enc(0x18, b"20510817000000Z"))}), False),
+        ("证书：有效期没有秒", cert({4: enc(0x30, enc(0x17, b"0001010000Z") + enc(0x18, b"20510817000000Z"))}), False),
+        ("证书：有效期有三个时间", cert({4: enc(0x30, enc(0x17, b"000101000000Z") * 2 + enc(0x18, b"20510817000000Z"))}), False),
+        ("证书：公钥是另一条曲线", cert({6: parts[6].replace(bytes.fromhex("2b81040022"), bytes.fromhex("2b81040023"))}), False),
+        ("证书：公钥少一个字节", cert({6: enc(0x30, S._tlv(S._tlv(parts[6])[0][1])[0][2] + enc(3, S._tlv(S._tlv(parts[6])[0][1])[1][1][:-1]))}), False),
+        ("证书：没有扩展项", cert({7: b""}), False),
+        ("证书：少一个扩展项", cert({7: ext(exts[:3])}), False),
+        ("证书：多一个扩展项", cert({7: ext(exts + [exts[0]])}), False),
+        ("证书：扩展项的顺序换了", cert({7: ext([exts[1], exts[0], exts[2], exts[3]])}), False),
+        ("证书：扩展项里的“是”写成 01", cert({7: ext([exts[0].replace(bytes.fromhex("0101ff0408"), bytes.fromhex("0101010408"))] + exts[1:])}), False),
+        ("证书：写着下面还能再有一级", cert({7: ext([exts[0][:-1] + b"\x01"] + exts[1:])}), False),
+        ("证书：用途里多了“签文件”", cert({7: ext([exts[0], exts[1][:-1] + b"\x86"] + exts[2:])}), False),
+        ("证书：两个钥匙编号不一样", cert({7: ext(exts[:3] + [exts[3][:-1] + bytes([exts[3][-1] ^ 1])])}), False),
+        ("证书：待签的内容后面多一项", cert(extra=bytes.fromhex("0500")), False),
+        ("证书：签名里 r 前面多垫一个 0", cert(sig=sig_of(enc(2, b"\0" + r[1]) if r[1][0] != 0 else enc(2, b"\0" + r[1]), s_[2])), False),
+        ("证书：签名里多一个数", cert(sig=sig_of(r[2], s_[2], more=enc(2, b"\x01"))), False),
+        ("证书：签名里 s 是 0", cert(sig=sig_of(r[2], enc(2, b"\0"))), False),
+        ("证书：签名那一段声明有 1 位不用", cert(sig=sig_of(r[2], s_[2], unused=b"\x01")), False),
+        ("证书：签名的数换成别的（样子对，验不过是后面的事）", cert(sig=sig_of(enc(2, b"\x01"), enc(2, b"\x02"))), True),
+        ("证书：只有骨架", block("CERTIFICATE", base64.b64encode(enc(0x30, enc(0x30, enc(2, b"\x01") + enc(0x30, b"") * 5) + enc(0x30, b"") + enc(3, b"\0"))).decode()), False),
+        ("证书：最外面的长度用了不是最短的写法", block("CERTIFICATE", base64.b64encode(b"\x30\x83\x00" + d[2:] if d[1] == 0x82 else d).decode()), False),
+        ("证书：后面多一个字节", cert(tail=b"\0"), False),
+        ("证书：后面多跟完整的一项", cert(tail=bytes.fromhex("0500")), False),
+        ("证书：后面再跟一张一样的", cert(tail=d), False),
+    ]
+    assert d[1] == 0x82, "根证书的长度应该是两个字节"
+    signers = shapes + [
         ("标准写法", pem, True),
         ("换行是 CRLF", pem.replace("\n", "\r\n"), True),
         ("前后有空白", "\n \t " + pem + "\r\n\n", True),
@@ -391,7 +466,6 @@ def rules(pem):
         ("标签是小写", block("certificate"), False),
         ("标签里两个空格", block(" CERTIFICATE"), False),
         ("头尾的标签不一样", "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END X-----\n", False),
-        ("证书后面多一个字节", block("CERTIFICATE", base64.b64encode(d + b"\0").decode()), False),
         ("证书少一个字节", block("CERTIFICATE", base64.b64encode(d[:-1]).decode()), False),
         ("base64 没有补位", block("CERTIFICATE", wrong_pad), False),
         ("base64 最后用不到的几位不是 0", block("CERTIFICATE", loose_bits), False),
@@ -405,8 +479,45 @@ def rules(pem):
         ("是 null", None, False),
         ("是数组", [pem], False),
     ]
-    return {"说明": "两条规矩的考题和答案，手机端、参考代码、网页都照这一份考。tools/attacks.py make 生成，答案是照规矩手写的。stores：清单 → 认哪条记录（x）、none、forged、newer。signers：signer → 认不认。",
-            "stores": [{"name": n, "store": x, "want": w} for n, x, w in stores], "signers": [{"name": n, "signer": x, "ok": w} for n, x, w in signers]}
+    # 去掉 C2PA 段（第二签名签的是去掉以后的文件）。输入和答案都是十六进制，答案是 None 的是头的结构不对
+    strips = [
+        ("最小的文件：一段，接着图像数据", "ffd8 ffe0 0004 0102 ffda 0002", "ffd8 ffe0 0004 0102 ffda 0002"),
+        ("一上来就是图像数据", "ffd8 ffda", "ffd8 ffda"),
+        ("去掉一段 APP11", "ffd8 ffeb 0004 aabb ffe1 0004 0102 ffda 00", "ffd8 ffe1 0004 0102 ffda 00"),
+        ("去掉两段 APP11，中间的留着", "ffd8 ffeb 0002 ffe1 0003 01 ffeb 0005 010203 ffda", "ffd8 ffe1 0003 01 ffda"),
+        ("APP11 前面垫的 FF 留着", "ffd8 ff ffeb 0004 aabb ffda", "ffd8 ff ffda"),
+        ("别的段前面垫的 FF 留着", "ffd8 ffff ffe0 0002 ffda 11", "ffd8 ffff ffe0 0002 ffda 11"),
+        ("图像数据前面垫的 FF 留着", "ffd8 ffe0 0002 ffff ffda", "ffd8 ffe0 0002 ffff ffda"),
+        ("图像数据里长得像 APP11 的不动", "ffd8 ffda 0002 ffeb 0004 aabb ffd9", "ffd8 ffda 0002 ffeb 0004 aabb ffd9"),
+        ("段的内容里有 FFDA 不算图像数据", "ffd8 ffe0 0004 ffda ffeb 0002 ffda", "ffd8 ffe0 0004 ffda ffda"),
+        ("空的", "", None),
+        ("只有一个字节", "ff", None),
+        ("只有开头", "ffd8", None),
+        ("开头不是 FFD8", "ffd9 ffda", None),
+        ("开头是 FFD8 但第一个字节不对", "00d8 ffda", None),
+        ("段不是 FF 开头", "ffd8 00e0 0002 ffda", None),
+        ("第二段不是 FF 开头", "ffd8 ffe0 0002 01da", None),
+        ("标记是 00", "ffd8 ff00 0002 ffda", None),
+        ("标记是 01", "ffd8 ff01 0002 ffda", None),
+        ("图像数据之前就结束了（D9）", "ffd8 ffd9", None),
+        ("图像数据之前出现 D0", "ffd8 ffd0 ffda", None),
+        ("图像数据之前又一个 D8", "ffd8 ffd8 ffda", None),
+        ("图像数据之前出现 D0，后面还像是带着长度", "ffd8 ffd0 0002 ffda", None),
+        ("图像数据之前出现 D9，后面还像是带着长度", "ffd8 ffd9 0002 ffda", None),
+        ("图像数据之前出现 D7，后面还像是带着长度", "ffd8 ffd7 0004 0000 ffda", None),
+        ("段的长度是 0", "ffd8 ffe0 0000 ffda", None),
+        ("段的长度是 1", "ffd8 ffe0 0001 ffda", None),
+        ("段伸到文件外面", "ffd8 ffe0 0005 0102", None),
+        ("段的长度只有半个", "ffd8 ffe0 00", None),
+        ("只有标记，没有长度", "ffd8 ffe0", None),
+        ("走不到图像数据", "ffd8 ffe0 0004 0102", None),
+        ("走不到图像数据，最后是 APP11", "ffd8 ffeb 0004 0102", None),
+        ("后面全是垫的 FF", "ffd8 ffff ffff", None),
+        ("只多一个 FF", "ffd8 ff", None),
+    ]
+    return {"说明": "几条规矩的考题和答案，手机端、参考代码、网页都照这一份考。tools/attacks.py make 生成，答案是照规矩手写的。stores：清单 → 认哪条记录（x）、none、forged、newer。signers：signer → 认不认。strips：文件（十六进制）→ 去掉 C2PA 段以后的样子，null 是头的结构不对。",
+            "stores": [{"name": n, "store": x, "want": w} for n, x, w in stores], "signers": [{"name": n, "signer": x, "ok": w} for n, x, w in signers],
+            "strips": [{"name": n, "jpg": x.replace(" ", ""), "want": w and w.replace(" ", "")} for n, x, w in strips]}
 
 
 def check_rules(doc):
@@ -420,6 +531,13 @@ def check_rules(doc):
             ok = False
         if ok != c["ok"]:
             bad.append("signer“%s”：应该%s，参考代码%s" % (c["name"], "认" if c["ok"] else "不认", "认了" if ok else "没认"))
+    for c in doc["strips"]:
+        try:
+            got = R.strip_c2pa(bytes.fromhex(c["jpg"])).hex()
+        except ValueError:
+            got = None
+        if got != c["want"]:
+            bad.append("去掉 C2PA 段“%s”：应该是 %s，参考代码是 %s" % (c["name"], c["want"], got))
     return bad
 
 
@@ -456,9 +574,9 @@ def make():
     if bad:
         sys.exit("参考代码和手写的答案不一致，先弄清楚是哪边错了：\n  " + "\n  ".join(bad))
     line = lambda c: json.dumps(c, ensure_ascii=False, separators=(",", ":"))                      # noqa: E731  一道题一行，改了哪道题在 diff 里看得清
-    (OUT / "rules.json").write_text('{"说明":%s,\n"stores":[\n%s\n],\n"signers":[\n%s\n]}\n' % (
-        json.dumps(doc["说明"], ensure_ascii=False), ",\n".join(map(line, doc["stores"])), ",\n".join(map(line, doc["signers"]))), encoding="utf-8")
-    print("rules.json：清单 %d 份，signer %d 种，参考代码和答案一致" % (len(doc["stores"]), len(doc["signers"])))
+    (OUT / "rules.json").write_text('{"说明":%s,\n"stores":[\n%s\n],\n"signers":[\n%s\n],\n"strips":[\n%s\n]}\n' % (
+        json.dumps(doc["说明"], ensure_ascii=False), ",\n".join(map(line, doc["stores"])), ",\n".join(map(line, doc["signers"])), ",\n".join(map(line, doc["strips"]))), encoding="utf-8")
+    print("rules.json：清单 %d 份，signer %d 种，去掉 C2PA 段 %d 种，参考代码和答案一致" % (len(doc["stores"]), len(doc["signers"]), len(doc["strips"])))
 
 
 if __name__ == "__main__":

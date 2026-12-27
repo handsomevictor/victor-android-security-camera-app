@@ -46,7 +46,7 @@ try {
   const results = [];
   for (const c of cases) {
     if (c.rules) {                                      // 不是文件：照 rules.json 考找记录和 signer 的规矩
-      try { results.push({ name: c.name, result: JSON.parse(await run(`JSON.stringify(rulesVerdicts(${readFileSync(c.rules, 'utf8')}))`)) }); } catch (x) { results.push({ name: c.name, error: String(x.message || x) }); }
+      try { results.push({ name: c.name, result: JSON.parse(await run(`JSON.stringify(rulesVerdicts(JSON.parse(${JSON.stringify(readFileSync(c.rules, 'utf8'))})))`)) }); } catch (x) { results.push({ name: c.name, error: String(x.message || x) }); }
       continue;
     }
     const data = JSON.stringify(readFileSync(c.file).toString('base64'));

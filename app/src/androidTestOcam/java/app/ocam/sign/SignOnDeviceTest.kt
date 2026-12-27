@@ -12,6 +12,7 @@ import app.ocam.mark.Mark128
 import app.ocam.mark.Model
 import app.ocam.mark.Photo
 import app.ocam.mark.SIDE
+import app.ocam.crypto.hex
 import app.ocam.mark.Segments
 import java.io.File
 import java.io.IOException
@@ -20,6 +21,7 @@ import java.security.cert.CertificateFactory
 import java.security.spec.ECGenParameterSpec
 import java.time.Instant
 import java.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
@@ -278,6 +280,16 @@ class SignOnDeviceTest {
             Case("包起来的第二把私钥坏了一个字节", { it.pqWhere == Where.WRAPPED }) { o ->
                 o.put("pq_wrapped", b64(Base64.getDecoder().decode(o.getString("pq_wrapped")).also { it[it.size - 20] = (it[it.size - 20].toInt() xor 1).toByte() }))
             },
+            Case("根证书签名里的 s 换成 n − s：证书照样验得过，字节和指纹却变了") { o ->
+                val x = org.bouncycastle.asn1.x509.Certificate.getInstance(Base64.getDecoder().decode(o.getString("root")))
+                val rs = org.bouncycastle.asn1.ASN1Sequence.getInstance(x.signature.bytes)
+                val n = java.math.BigInteger("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973", 16)
+                val sig = org.bouncycastle.asn1.DERSequence(arrayOf(rs.getObjectAt(0), org.bouncycastle.asn1.ASN1Integer(n.subtract(org.bouncycastle.asn1.ASN1Integer.getInstance(rs.getObjectAt(1)).positiveValue)))).encoded
+                val twin = org.bouncycastle.asn1.DERSequence(arrayOf(x.tbsCertificate, x.signatureAlgorithm, org.bouncycastle.asn1.DERBitString(sig))).encoded
+                Certs.parse(twin).let { it.verify(it.publicKey) }                // 对照：换过以后确实还验得过，否则这一条和“改了一个字节”是一回事
+                o.put("root", b64(twin))
+            },
+            Case("版本号是 0") { o -> o.put("v", 0) },
             Case("钥匙库里的第一把钥匙没了") { keystore.deleteEntry("ocamtest.c.sign.ec") },
             Case("钥匙库里加密用的钥匙没了", { it.pqWhere == Where.WRAPPED }) { keystore.deleteEntry("ocamtest.c.wrap") },
             Case("钥匙库里的第二把钥匙没了", { it.pqWhere == Where.KEYSTORE || it.pqWhere == Where.STRONGBOX }) { keystore.deleteEntry("ocamtest.c.sign.pq") },
@@ -297,7 +309,24 @@ class SignOnDeviceTest {
             assertEquals(what, second.fingerprint, vault("c", fresh = false).identity().fingerprint)        // 换过以后就稳定了
             ran++
         }
-        assertTrue("只考到 $ran 种，少了", ran >= 8)
+        assertTrue("只考到 $ran 种，少了", ran >= 10)
+        // 反过来：只是给人看的那几项坏了（生成时间、出生证明、钥匙在哪），钥匙和证书都好，就接着用，不能把身份换掉
+        val keep = vault("c")
+        val kept = keep.identity()
+        val keptFile = File(app.filesDir, "test-c/keys/identity.json")
+        for ((what, spoil) in mapOf<String, (JSONObject) -> Unit>(
+            "没有生成时间" to { o -> o.remove("created") }, "没有出生证明" to { o -> o.remove("ec_birth"); o.remove("pq_birth") },
+            "出生证明是乱码" to { o -> o.put("ec_birth", JSONArray().put("***")) }, "钥匙在哪写成不认识的词" to { o -> o.put("ec_where", "MOON") },
+            "没写第二把钥匙的原因" to { o -> o.remove("pq_note") },
+        )) {
+            keptFile.writeText(JSONObject(keptFile.readText()).also(spoil).toString())
+            val next = vault("c", fresh = false)
+            val again = next.identity()
+            assertEquals(what, kept.fingerprint, again.fingerprint)
+            assertFalse(what, next.lost)
+            assertNotEquals(what, Where.NONE, again.ecWhere)
+            assertTrue(what, C2pa.verify(seal(again).bytes, work).ok)
+        }
         for (n in listOf("k", "soft", "c")) vault(n).wipe()
     }
 
@@ -404,6 +433,41 @@ class SignOnDeviceTest {
         val v = C2pa.verify(C2pa.embed(me, core, Record.build(time, List(8) { Base64.getEncoder().encodeToString(ByteArray(32) { 1 }) }, me.certs.rootPem, PqPart(me.pqPub!!, ByteArray(SoftPq.SIG_BYTES))), work), work)
         assertEquals(false, v.pq)
         assertFalse(v.ok)
+
+        // 第三轮验收查出来的：下面这几种，手机、网页、参考代码的结论原来不一样。网页和参考代码的同一批在 tools/test_web.py 的“三处要一样”
+        val raw = List(8) { ByteArray(32) { 1 } }
+        val enc = { x: ByteArray -> Base64.getEncoder().encodeToString(x) }
+        fun withPq(t: JSONObject, body: ByteArray = core, sig: Boolean = true): JSONObject {
+            val pq = JSONObject().put("alg", "ML-DSA-65").put("pub", enc(me.pqPub!!))
+            if (sig) pq.put("sig", enc(me.signPq(Record.pqMessage(body, raw, TimeStatement.parse(t).hash(), me.rootDer))!!))
+            return changed { it.put("time", t).put("pq", pq) }
+        }
+        fun t(edit: (JSONObject) -> Unit) = JSONObject(time.json().toString()).also(edit)
+        C2pa.verify(C2pa.embed(me, core, withPq(t { }), work), work).let { assertTrue("对照：有第二签名的好记录", it.ok); assertEquals(true, it.pq) }
+        for ((what, record) in mapOf(
+            "时间说明里没写 gnss" to withPq(t { it.remove("gnss") }),
+            "时间说明里两个核对时间都没写" to withPq(t { it.remove("gnss"); it.remove("os_network") }),
+            "时间说明里多出不认识的项" to withPq(t { it.put("proof", "已由第三方证明") }),
+        )) C2pa.verify(C2pa.embed(me, core, record, work), work).let { assertTrue(what, it.ok); assertEquals(what, true, it.pq) }
+        // 第二把钥匙那一段没写 sig 这一项：和写成 null 一样，算第二签名被去掉了
+        C2pa.verify(C2pa.embed(me, core, withPq(t { }, sig = false), work), work).let {
+            assertEquals(false, it.pq); assertTrue(it.intact && it.signerOk); assertFalse(it.ok)
+        }
+        // 两句固定的说明一个字都不能改：不查的话，别人换成“已由第三方证明”，界面照着显示就出事了
+        for ((what, record) in mapOf(
+            "中文说明改成已由第三方证明" to changed { it.put("time", t { x -> x.put("note_zh", "这个时间已经由第三方证明，不能被更改。") }) },
+            "英文说明改了" to changed { it.put("time", t { x -> x.put("note_en", "This time has been proven by a third party.") }) },
+            "两句说明都没有" to changed { it.put("time", t { x -> x.remove("note_zh"); x.remove("note_en") }) },
+        )) assertTrue(what, refused(C2pa.embed(me, core, record, work), what).message!!.startsWith("伪造的"))
+        // 没有图像数据的文件：头走不通，第二签名算不对，别的照常给结论，不抛异常
+        val tiny = byteArrayOf(-1, -40, -1, -32, 0, 16) + "JFIF".toByteArray() + byteArrayOf(0, 1, 1, 0, 0, 1, 0, 1, 0, 0, -1, -39)
+        C2pa.verify(C2pa.embed(me, tiny, withPq(t { }, body = tiny), work), work).let { assertEquals(false, it.pq); assertTrue(it.intact && it.signerOk) }
+        // 签名那一段从中间截断：有签名但读不出来。开头几个字节改乱：库认不出那是签名，算没有签名。两种都不是“不是这个 App 签的”
+        val whole = C2pa.embed(me, core, good, work)
+        val seg = Segments.walk(whole).first { it.marker == 0xEB }
+        assertEquals("签名读不出来", refused(whole.copyOfRange(0, (seg.start + seg.end) / 2), "截断").message)
+        val garbled = whole.clone().also { java.util.Arrays.fill(it, seg.start + 12, seg.start + 36, 0) }
+        assertEquals("没有签名", refused(garbled, "开头改乱").message)
     }
 
     /**
@@ -414,7 +478,13 @@ class SignOnDeviceTest {
         val rules = JSONObject(String(asset("rules.json")))
         val stores = rules.getJSONArray("stores")
         val signers = rules.getJSONArray("signers")
-        assertTrue("考题少了", stores.length() >= 130 && signers.length() >= 35)
+        val strips = rules.getJSONArray("strips")
+        assertTrue("考题少了", stores.length() >= 140 && signers.length() >= 70 && strips.length() >= 30)
+        for (i in 0 until strips.length()) {
+            val c = strips.getJSONObject(i)
+            val got = try { Segments.stripC2pa(c.getString("jpg").chunked(2).map { it.toInt(16).toByte() }.toByteArray()).hex() } catch (e: IOException) { null }
+            assertEquals(c.getString("name"), if (c.isNull("want")) null else c.getString("want"), got)
+        }
         for (i in 0 until stores.length()) {
             val c = stores.getJSONObject(i)
             val got = try {
@@ -451,6 +521,18 @@ class SignOnDeviceTest {
         // 证书早就过期了（等于手机的钟比钥匙生成的时间晚了 24 年以上）
         val expired = looseIdentity(certsMadeAt = Instant.parse("1990-01-01T00:00:00Z"))
         try { C2pa.sign(expired, p.final, p.record.commitments, time, work); throw AssertionError("应该报钟不对") } catch (e: ClockOutOfRange) { /* 对 */ }
+        // 签名前的文件里已经有一段 APP11（别的软件放的）：验证时去掉 C2PA 段，这一段也跟着没了，就对不回签名前的文件。
+        // 没有第二把钥匙时，只有“去掉 C2PA 段要和签名前一样”这一句自查拦得住（第三轮验收发现它没有测试盯着）
+        val plain = vault("selfcheck", sdk = Vault.ML_DSA_SDK - 1).identity()
+        assertTrue("对照", C2pa.verify(C2pa.sign(plain, p.final, p.record.commitments, time, work), work).ok)
+        val foreign = p.final.copyOfRange(0, 2) + byteArrayOf(-1, -21, 0, 6, 1, 2, 3, 4) + p.final.copyOfRange(2, p.final.size)
+        try {
+            C2pa.sign(plain, foreign, p.record.commitments, time, work)
+            throw AssertionError("去掉 C2PA 段对不回原文件的照片交出去了")
+        } catch (e: IOException) {
+            assertEquals("签名改动了照片的内容", e.message)
+        }
+        vault("selfcheck").wipe()
         try { Sealer.photo(asset(small), fakeKeys, ct, fields, goldenEmbed, time, expired, work); throw AssertionError("应该报钟不对") } catch (e: ClockOutOfRange) { /* 对：接相机的地方要接住它，照片照常保存 */ }
         assertEquals("签名失败以后留下了临时文件", before, work.list().orEmpty().toSet())
     }

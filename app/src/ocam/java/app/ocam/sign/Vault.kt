@@ -192,9 +192,11 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
     private fun load(): Identity? {
         val o = try { JSONObject(file.readText()) } catch (e: org.json.JSONException) { return null }
         try {
-            if (o.getInt("v") != 1) throw IOException("钥匙的文件是新版本写的，这一版读不了")
+            if (o.getInt("v") > 1) throw IOException("钥匙的文件是新版本写的，这一版读不了")
+            if (o.getInt("v") != 1) return null                         // 0、负数：不是哪个版本写的，文件坏了
             val d = Base64.getDecoder()
-            val list = { name: String -> o.getJSONArray(name).let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } } }
+            // 出生证明、生成时间、钥匙在哪：只是给人看的，不参与签名。这几项坏了或者没了，钥匙和证书还好就接着用，不能为了它们把身份换掉
+            val list = { name: String -> runCatching { o.getJSONArray(name).let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } } }.getOrDefault(emptyList()) }
             val ecKey = store.getKey(ALIAS_EC, null) as? PrivateKey ?: return null
             val pqWhere = Where.valueOf(o.getString("pq_where"))
             val pqPub = if (o.isNull("pq_pub")) null else d.decode(o.getString("pq_pub"))
@@ -221,6 +223,9 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
             val sound = try {
                 certs.root.verify(pub); certs.leaf.verify(pub)
                 certs.root.publicKey.encoded.contentEquals(pub.encoded) &&
+                    // 根证书得是这个 App 做出来的那一种写法，一个字节都不能换：照片的指纹是照它的字节算的。
+                    // 只验签名不够：签名里的 s 换成 n − s 照样验得过，字节却变了，指纹就悄悄换了
+                    Record.rootShape(certs.root.encoded) && Certs.lowS(certs.root) && Certs.lowS(certs.leaf) &&
                     certs.root.basicConstraints >= 0 && certs.leaf.basicConstraints < 0 &&          // 根证书是能签发证书的那张，签名证书不是：两张不能放反、不能是同一张
                     Signature.getInstance("SHA384withECDSA").run { initVerify(pub); update(probe); verify(sig) }
             } catch (e: java.security.GeneralSecurityException) { false }
@@ -235,8 +240,9 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
                 }
                 if (!SoftPq.verify(pqPub!!, probe, s)) return null
             }
-            return Identity(certs, pqPub, Where.valueOf(o.getString("ec_where")), pqWhere, o.getLong("created"), list("ec_birth"), list("pq_birth"),
-                if (o.isNull("pq_note")) null else o.getString("pq_note"), ecKey, pq)
+            val ecWhere = Where.entries.firstOrNull { it.name == o.optString("ec_where") && it != Where.NONE && it != Where.WRAPPED } ?: where(ecKey)
+            return Identity(certs, pqPub, ecWhere, pqWhere, o.optLong("created", 0), list("ec_birth"), list("pq_birth"),
+                (o.opt("pq_note") as? String), ecKey, pq)
         } catch (e: org.json.JSONException) {
             return null
         } catch (e: IllegalArgumentException) {

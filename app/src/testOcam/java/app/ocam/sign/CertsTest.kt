@@ -1,5 +1,9 @@
 package app.ocam.sign
 
+import app.ocam.Fixtures.prop
+import io.kotest.property.Arb
+import io.kotest.property.arbitrary.long
+import io.kotest.property.checkAll
 import java.security.KeyPairGenerator
 import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
@@ -88,6 +92,45 @@ class CertsTest {
         assertTrue(certs.rootPem.lines().all { it.length <= 64 })
         assertFalse(certs.chainPem.contains("PRIVATE"))
     }
+
+    @Test fun `根证书正好是验证时认的那个样子，签名证书不是；换钥匙、换年份都一样`() = prop {
+        // 验证时 signer 只认照模板逐字节对得上的根证书（Record.rootShape）。App 自己做出来的必须每一张都对得上：
+        // 年份跨过 2050 年时证书里时间的写法会变，序号和签名的长度每次也不一样
+        checkAll(60, Arb.long(946684800L, 4102444800L)) { sec ->
+            val k = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+            val c = Certs.make(k.public, k.private, Instant.ofEpochSecond(sec))
+            assertTrue(Record.rootShape(c.root.encoded))
+            assertFalse(Record.rootShape(c.leaf.encoded))
+            assertArrayEquals(c.root.encoded, Record.signerDer(c.rootPem))
+            // 签名只有一种写法：s 换成 n − s，证书照样验得过，但认得出不是我们做的那一张
+            assertTrue(Certs.lowS(c.root) && Certs.lowS(c.leaf))
+            val twin = otherS(c.root)
+            twin.verify(k.public)
+            assertFalse(java.util.Arrays.equals(twin.encoded, c.root.encoded))
+            assertFalse(Certs.lowS(twin))
+            assertTrue("换了 s 的那一张，验证别人的照片时照样认（规矩里没有这一条）", Record.rootShape(twin.encoded))
+            try { Record.signerDer(c.chainPem); throw AssertionError("两张证书不该认") } catch (e: IllegalArgumentException) { /* 对 */ }
+            // 根证书随便改一个字节：要么不认，要么只是换了序号、钥匙、钥匙编号或签名里的数（模板里本来就不固定的地方）
+            val der = c.root.encoded
+            val at = (sec % der.size).toInt()
+            val bad = der.clone().also { it[at] = (it[at].toInt() xor 0x20).toByte() }
+            if (Record.rootShape(bad)) free++ else fixed++
+        }
+        assertTrue("改一个字节以后认的 $free 次、不认的 $fixed 次：两种都要有", free > 5 && fixed > 5)
+    }
+
+    /** 同一张证书，签名里的 s 换成 n − s。 */
+    private fun otherS(c: java.security.cert.X509Certificate): java.security.cert.X509Certificate {
+        val x = org.bouncycastle.asn1.x509.Certificate.getInstance(c.encoded)
+        val rs = org.bouncycastle.asn1.ASN1Sequence.getInstance(x.signature.bytes)
+        val n = (c.publicKey as java.security.interfaces.ECPublicKey).params.order
+        val s = org.bouncycastle.asn1.ASN1Integer.getInstance(rs.getObjectAt(1)).positiveValue
+        val sig = org.bouncycastle.asn1.DERSequence(arrayOf(rs.getObjectAt(0), org.bouncycastle.asn1.ASN1Integer(n.subtract(s)))).encoded
+        return Certs.parse(org.bouncycastle.asn1.DERSequence(arrayOf(x.tbsCertificate, x.signatureAlgorithm, org.bouncycastle.asn1.DERBitString(sig))).encoded)
+    }
+
+    private var free = 0
+    private var fixed = 0
 
     @Test fun `每次做出来的序列号都不一样`() {
         val again = Certs.make(pair.public, pair.private, now)

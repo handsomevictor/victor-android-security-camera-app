@@ -92,12 +92,15 @@ class RecordTest {
             TimeStatement(a.phone, true, null, null), TimeStatement(a.phone, true, null, a.osNetwork), TimeStatement(a.phone, true, a.osNetwork, a.osNetwork))
         assertEquals(others.size + 1, (others + a).map { it.hash().hex() }.toSet().size)
         // 每个坏例子只坏一处，别的都是对的：这样每一项检查各有各的考题
-        val good = """{"source":"phone_clock","changeable":true,"phone":"2026-12-25T11:02:33+01:00","phone_auto":true,"os_network":"2026-12-25T10:02:33Z","gnss":null}"""
+        val good = """{"source":"phone_clock","changeable":true,"phone":"2026-12-25T11:02:33+01:00","phone_auto":true,"os_network":"2026-12-25T10:02:33Z","gnss":null,""" +
+            """"note_zh":${JSONObject.quote(TimeStatement.NOTE_ZH)},"note_en":${JSONObject.quote(TimeStatement.NOTE_EN)}}"""
         assertEquals(a.hash().hex(), TimeStatement.parse(JSONObject(good)).hash().hex())
+        assertEquals(a.hash().hex(), TimeStatement.parse(JSONObject(good.replace("\"gnss\":null,", ""))).hash().hex())          // 没写的核对时间当成没有
         for (bad in listOf(good.replace("phone_clock", "gps"), good.replace("\"source\":\"phone_clock\",", ""), good.replace("\"changeable\":true", "\"changeable\":false"),
             good.replace("\"changeable\":true", "\"changeable\":\"true\""), good.replace("\"changeable\":true,", ""), good.replace("\"phone_auto\":true", "\"phone_auto\":\"yes\""),
             good.replace("\"phone_auto\":true", "\"phone_auto\":1"), good.replace("\"phone_auto\":true,", ""), good.replace("\"phone\":\"2026-12-25T11:02:33+01:00\"", "\"phone\":5"),
-            good.replace("\"phone\":\"2026-12-25T11:02:33+01:00\",", ""), good.replace("\"gnss\":null", "\"gnss\":5"), good.replace("\"os_network\":\"2026-12-25T10:02:33Z\"", "\"os_network\":false"))) {
+            good.replace("\"phone\":\"2026-12-25T11:02:33+01:00\",", ""), good.replace("\"gnss\":null", "\"gnss\":5"), good.replace("\"os_network\":\"2026-12-25T10:02:33Z\"", "\"os_network\":false"),
+            good.replace("不能单独证明拍摄时间", "已经证明拍摄时间"), good.replace("does not prove", "proves"), good.replace("\"note_zh\"", "\"note\""), good.replace("\"note_en\"", "\"note\""))) {
             assertFalse(bad, bad == good)
             try { TimeStatement.parse(JSONObject(bad)); throw AssertionError("应该拒绝：$bad") } catch (e: IllegalArgumentException) { /* 对 */ }
         }
@@ -105,7 +108,7 @@ class RecordTest {
 
     @Test fun `时间说明里的三个时间必须真的是时间、写法是定死的：不是的读不进来，读进来的算相差多少不会出错`() = prop {
         fun json(phone: String, net: String?, gnss: String?) = JSONObject().put("source", "phone_clock").put("changeable", true).put("phone", phone).put("phone_auto", true)
-            .put("os_network", net ?: JSONObject.NULL).put("gnss", gnss ?: JSONObject.NULL)
+            .put("os_network", net ?: JSONObject.NULL).put("gnss", gnss ?: JSONObject.NULL).put("note_zh", TimeStatement.NOTE_ZH).put("note_en", TimeStatement.NOTE_EN)
         val phone = "2026-12-25T11:02:33+01:00"
         val z = "2026-12-25T10:02:33Z"
         assertEquals(0L, TimeStatement.parse(json(phone, z, z)).gapSeconds())
@@ -144,7 +147,19 @@ class RecordTest {
             assertEquals(c.getString("name"), c.getString("want"), got)
             seen.merge(got, 1, Int::plus)
         }
-        assertTrue("考题少了：$seen", cases.length() >= 130 && seen.getValue("forged") >= 90 && seen.getValue("A") >= 20 && seen.getValue("none") >= 3 && seen.getValue("newer") >= 2)
+        assertTrue("考题少了：$seen", cases.length() >= 140 && seen.getValue("forged") >= 90 && seen.getValue("A") >= 20 && seen.getValue("none") >= 3 && seen.getValue("newer") >= 2)
+    }
+
+    @Test fun `去掉 C2PA 段：头的结构对不对、去掉以后是什么，照 rules_json 考`() {
+        val cases = rules.getJSONArray("strips")
+        var bad = 0
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val got = try { app.ocam.mark.Segments.stripC2pa(c.getString("jpg").chunked(2).map { it.toInt(16).toByte() }.toByteArray()).hex() } catch (e: java.io.IOException) { null }
+            assertEquals(c.getString("name"), if (c.isNull("want")) null else c.getString("want"), got)
+            if (got == null) bad++
+        }
+        assertTrue("考题少了", cases.length() >= 30 && bad >= 15 && bad <= cases.length() - 8)
     }
 
     @Test fun `signer 必须是正好一张证书、一个字都不能多：照 rules_json 考；认下来的，重新写出来就是原文去掉空白`() = prop {
@@ -156,9 +171,10 @@ class RecordTest {
             val text = c.opt("signer") as? String ?: continue           // 不是文字的那几题：手机端在读出来的那一步就当成空的了，下面单独考
             val got = try { Record.signerDer(text); true } catch (e: IllegalArgumentException) { false }
             assertEquals(c.getString("name"), c.getBoolean("ok"), got)
-            if (got) { ok++; if (pem.isEmpty()) pem = text }
+            if (got) ok++
+            if (c.getString("name") == "标准写法") pem = text
         }
-        assertTrue("考题少了", cases.length() >= 35 && ok >= 5 && ok <= cases.length() - 25)
+        assertTrue("考题少了", cases.length() >= 70 && ok >= 8 && ok <= cases.length() - 55)
         try { Record.signerDer(""); throw AssertionError("空的不该认") } catch (e: IllegalArgumentException) { /* 对 */ }
         // 交给 C2PA 的库当信任锚的，是重新写出来的标准写法
         val der = Record.signerDer(pem)
@@ -179,7 +195,7 @@ class RecordTest {
     }
 
     // 下面几条是第 3 步验收时发现的伪造办法：往别人签好的照片里多塞一个声明，里面放一条假记录
-    private val time = """{"source":"phone_clock","changeable":true,"phone":"2026-12-25T11:02:33+01:00","phone_auto":true,"os_network":null,"gnss":null}"""
+    private val time = TimeStatement("2026-12-25T11:02:33+01:00", true, null, null).json().toString()
     private val eight = List(8) { "\"" + Base64.getEncoder().encodeToString(ByteArray(32)) + "\"" }.joinToString(",")
     private val rec = """{"v":1,"time":$time,"commitments":[$eight],"signer":"x","pq":null}"""
     private fun has(vararg r: String) = """{"assertions":[${r.joinToString(",") { """{"label":"app.ocam.record","data":$it}""" }}]}"""

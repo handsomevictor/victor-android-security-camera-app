@@ -24,7 +24,7 @@ import tempfile
 
 import cv2
 import numpy as np
-from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis import HealthCheck, example, given, settings, strategies as st
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -186,6 +186,9 @@ def turn(h, w, o):
 
 @rule("补丁压缩再解开不变，数字很大时也一样", 60)
 @given(st.integers(0, 2**32 - 1), st.integers(1, 9), st.integers(1, 9), st.sampled_from([1, 100, 127, 128, 2000]))
+@example(1, 3, 3, 127)                                  # 分界线两边每次都考：只靠随机抽，全套改坏检查里有一次 60 回都没抽到 128
+@example(2, 3, 3, 128)
+@example(3, 1, 1, 128)
 def patch(seed, h, w, top):
     g = np.random.default_rng(seed)
     E, k = g.integers(-top, top + 1, (h, w, 8, 8)).astype(np.int32), g.integers(1, 9, (8, 8)).astype(np.int32)
@@ -286,6 +289,24 @@ def signatures():
     S.sign_photo(me, j("core.jpg"), j("a.jpg"), com, now)
     a = open(j("a.jpg"), "rb").read()
     assert three("a.jpg") == (True, True, True) and R.strip_c2pa(a) == core
+    # 第三轮验收查出来的，三处原来不一样：可以不写的项没写，和写成“没有”一样；文件的头走不通，第二签名算不对，别的照常给结论
+    full = S.sign_record(me, j("core.jpg"), com, now)
+    less = lambda t, *drop: {x: y for x, y in t.items() if x not in drop}     # noqa: E731
+    S.c2pa_sign(me, j("core.jpg"), j("nognss.jpg"), dict(full, time=less(now, "gnss")))
+    S.c2pa_sign(me, j("core.jpg"), j("nonet.jpg"), S.sign_record(me, j("core.jpg"), com, less(now, "os_network")))
+    S.c2pa_sign(me, j("core.jpg"), j("nosig.jpg"), dict(full, pq=less(full["pq"], "sig")))
+    assert three("nognss.jpg") == (True, True, True) and three("nonet.jpg") == (True, True, True) and three("nosig.jpg") == (True, True, False)
+    tiny = b"\xff\xd8" + b"\xff\xe0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0" + b"\xff\xd9"       # 没有图像数据的 JPEG
+    open(j("tiny.jpg"), "wb").write(tiny)
+    S.c2pa_sign(me, j("tiny.jpg"), j("tiny-signed.jpg"), dict(full, pq=dict(full["pq"], sig=S.b64(me.pq.sign(R.pq_message(tiny, com, S.time_hash(now), S.der(me.root)))))))
+    assert three("tiny-signed.jpg") == (True, True, False)
+    for i, t in enumerate((dict(now, note_zh="这个时间已经由第三方证明。"), dict(now, note_en="Proven."), less(now, "note_zh"), less(now, "note_en"))):     # 两句固定的说明一个字都不能改
+        S.c2pa_sign(me, j("core.jpg"), j("note%d.jpg" % i), dict(full, time=t))
+        try:
+            S.check(j("note%d.jpg" % i))
+            raise AssertionError("时间说明里的固定说明改了，参考代码还认")
+        except ValueError as e:
+            assert not isinstance(e, S.NewerRecord)
     app = [m for m, _ in R.segments(a)].index(0xEB)     # 每一处各改 1 位：画面、锁盒、EXIF、C2PA
     spots, p = {"画面": len(a) - 5000}, 2
     for i, (m, s) in enumerate(R.segments(a)):
@@ -373,12 +394,13 @@ def forgeries():                                        # 已知的伪造办法�
         assert f["genuine"] and got["没改过"] and got["签名者属实"] and got["和公布的指纹一致"] and got.get("第二签名", None) in ((True,) if f["pq"] else (None,)), "%s：%s" % (name, got)
     # 两条规矩（找哪条记录、signer 怎么写才认）：照 testdata/attacks/rules.json 考。这份考题手机端和网页也在考，三处的结论必须相同
     doc = json.load(open(os.path.join(stored, "rules.json"), encoding="utf-8"))
-    assert len(doc["stores"]) >= 50 and len(doc["signers"]) >= 28, "rules.json 里的考题少了"
+    assert len(doc["stores"]) >= 140 and len(doc["signers"]) >= 70 and len(doc["strips"]) >= 30, "rules.json 里的考题少了"
     bad = attacks.check_rules(doc)
     assert not bad, "；".join(bad[:5])
     fresh = attacks.rules(attacks.rules_pem())       # 仓库里存的那一份没有落后于 attacks.py 里写的（证书每次不同，只比题目和答案）
     assert [(c["name"], c["want"]) for c in fresh["stores"]] == [(c["name"], c["want"]) for c in doc["stores"]], "rules.json 旧了，运行 uv run tools/attacks.py make"
     assert [(c["name"], c["ok"]) for c in fresh["signers"]] == [(c["name"], c["ok"]) for c in doc["signers"]], "rules.json 旧了，运行 uv run tools/attacks.py make"
+    assert fresh["strips"] == doc["strips"], "rules.json 旧了，运行 uv run tools/attacks.py make"
     pem = S.Identity(pq=False).root
     assert S.root_pem(S.der(pem.replace("\n", "\r\n"))) == pem, "交给库当信任锚的那一份，要是重新写出来的标准写法"
     try:
@@ -426,6 +448,10 @@ MUTANTS = [
     ("颜色的点数算错", "for a, b in zip(im.samp_factor[0], im.samp_factor[c]))", "for a, b in zip((im.Y.shape[0], im.Y.shape[1]), (bh, bw)))"),
     ("文字边缘缺一块", "hit = a.max((2, 3)) > 0;", "hit = a.max((2, 3)) > .8;"),
     ("不认垫了 FF 的标记", "while b[p + 1] == 0xFF: p += 1", "pass"),
+    ("去掉 C2PA 段：开头不是 FFD8 也认", 'if jpg[:2] != b"\\xff\\xd8": raise bad', "pass"),
+    ("去掉 C2PA 段：段不是 FF 开头也认", "if jpg[p] != 0xFF: raise bad", "pass"),
+    ("去掉 C2PA 段：头里出现 00、01 也认", "if m in (0, 1) or 0xD0 <= m <= 0xD9: raise bad", "if 0xD0 <= m <= 0xD9: raise bad"),
+    ("去掉 C2PA 段：头里出现 D0 到 D9 也认", "if m in (0, 1) or 0xD0 <= m <= 0xD9: raise bad", "if m in (0, 1): raise bad"),
     ("第二签名没包含文件", 'b"ocam/pq/1" + sha(core)', 'b"ocam/pq/1"'),
     ("多塞的字节被悄悄扔掉", "return b\"\".join(out) + jpg[q:]", "return b\"\".join(out) + jpg[p:]")]
 # 验证的那一半在 sign_demo.py 里，也要考
@@ -454,13 +480,43 @@ SIGN_MUTANTS = [
     ("闰年只看能不能被 4 整除", "29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28", "29 if y % 4 == 0 else 28"),
     ("时区差多少都认", " or int(m.group(9)) > 59 or int(m.group(8)) * 60 + int(m.group(9)) > 18 * 60", ""),
     ("手机时间后面多出字也认", 'm = PHONE_TIME.fullmatch(t["phone"])', 'm = PHONE_TIME.match(t["phone"])'),
-    ("核对时间不查格式", "if x is not None and not (m and _real(m)): return False", "if x is not None and not isinstance(x, str): return False"),
+    ("核对时间不查格式", "if x is not None and not (m and real_time(*(int(v) for v in m.groups()))): return False", "if x is not None and not isinstance(x, str): return False"),
     ("signer 只数 BEGIN CERTIFICATE 有几个", r'm = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) else None',
      r'm = re.search(r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----", pem) if isinstance(pem, str) and pem.count("BEGIN CERTIFICATE") == 1 else None'),
     ("signer 前后别的空白也当空白", r'-----END CERTIFICATE-----[ \t\r\n]*", pem)', r'-----END CERTIFICATE-----\s*", pem)'),
-    ("signer 的 base64 有第二种写法也认", 'if not same or b64(d) != text: raise ValueError("signer 不是正好一张证书")', 'if not same: raise ValueError("signer 不是正好一张证书")'),
-    ("信任锚用记录里的原文，signer 也不查", "    root = der(rec.get(\"signer\")); pq = rec.get(\"pq\")\n    out = {\"没改过\": r.get_validation_state() != \"Invalid\"}\n    out[\"签名者属实\"] = Reader(p, context=cfg(root_pem(root)))",
-     "    root = x509.load_pem_x509_certificates(rec[\"signer\"].encode())[0].public_bytes(ser.Encoding.DER); pq = rec.get(\"pq\")\n    out = {\"没改过\": r.get_validation_state() != \"Invalid\"}\n    out[\"签名者属实\"] = Reader(p, context=cfg(rec[\"signer\"]))")]
+    ("signer 的 base64 有第二种写法也认", 'if b64(d) != text or not root_shape(d): raise ValueError("signer 不是正好一张证书")', 'if not root_shape(d): raise ValueError("signer 不是正好一张证书")'),
+    ("signer 里的证书不查样子", 'if b64(d) != text or not root_shape(d): raise ValueError("signer 不是正好一张证书")', 'if b64(d) != text: raise ValueError("signer 不是正好一张证书")'),
+    # 根证书的模板，一处一处拿掉。公钥和两个钥匙编号“总长度对不对”那几句没列：长度写在前面那几个固定的字节里，DER 又是严格拆的，拿掉了结论也不变
+    ("证书：DER 的长度有长的写法也认", 'if n < 0x80: raise ValueError("DER 不对")', "pass"),
+    ("证书：DER 的长度前面垫 0 也认", " or b[p + 2] == 0", ""),
+    ("证书：序号不查", " and _uint(serial, 20)", ""),
+    ("证书：正整数是 0、前面多垫 0 也认", " and (c[0] != 0 or (len(c) > 1 and c[1] >= 0x80))", ""),
+    ("证书：负数也认", " and c[0] < 0x80", ""),
+    ("证书：版本不查", 'ver[2] == bytes.fromhex("a003020102") and ', "ver[0] == 0xA0 and "),
+    ("证书：里面的签名算法不查", " and alg1[2] == _ALG", ""),
+    ("证书：外面的签名算法不查", "and alg[2] == _ALG and sig[0] == 3", "and sig[0] == 3"),
+    ("证书：签发者的名字不查", " and issuer[2] == _NAME", ""),
+    ("证书：主体的名字不查", " and subject[2] == _NAME", ""),
+    ("证书：有效期不查", " and _when(t1) and _when(t2)", ""),
+    ("证书：时间不查有没有这一刻", "    return real_time(y, mo, d, h, mi, sec)\ndef real_time", "    return True\ndef real_time"),
+    ("证书：2050 年以前用四位年份也认", "elif y < 2050: return False", "elif y < 0: return False"),
+    ("证书：公钥是哪条曲线不查", " and spki[2][:len(_SPKI)] == _SPKI", ""),
+    ("证书：能不能签发证书那一项不查", " and e[0] == _EXTS[0]", ""),
+    ("证书：用途那一项不查", " and e[1] == _EXTS[1]", ""),
+    ("证书：自己的钥匙编号那一项不查", "and e[2][:-20] == _EXTS[2] ", "and "),
+    ("证书：签发者的钥匙编号那一项不查", "and e[3][:-20] == _EXTS[3] ", ""),
+    ("证书：两个钥匙编号不比", " and e[2][-20:] == e[3][-20:]", ""),
+    ("证书：扩展项多一个也认", " and len(e) == 4", ""),
+    ("证书：扩展项外面那一层的标记不查", "and ext[0] == 0xA3 and et == 0x30 ", "and et == 0x30 "),
+    ("证书：签名里的两个数不查", " and _uint(r, 49) and _uint(s_, 49)", ""),
+    ("证书：签名那一段有不用的位也认", ' and sig[1][:1] == b"\\0"', ""),
+    ("时间说明：中文那句不查", 'return t.get("note_zh") == NOTE_ZH and t.get("note_en") == NOTE_EN', 'return t.get("note_en") == NOTE_EN'),
+    ("时间说明：英文那句不查", 'return t.get("note_zh") == NOTE_ZH and t.get("note_en") == NOTE_EN', 'return t.get("note_zh") == NOTE_ZH'),
+    ("没写核对时间的记录读不了", 't.get("os_network") or "", t.get("gnss") or ""', 't["os_network"] or "", t["gnss"] or ""'),
+    ("第二把钥匙那一段没写 sig 的记录读不了", 'if pq and pq.get("sig"):', 'if pq and pq["sig"]:'),
+    ("文件的头走不通就整个读不了", "except (InvalidSignature, ValueError): out[\"第二签名\"] = False", "except InvalidSignature: out[\"第二签名\"] = False"),
+    ("信任锚用记录里的原文，signer 也不查", "    root = der(rec.get(\"signer\")); pq = rec.get(\"pq\")\n    out = {\"没改过\": r.get_validation_state() in (\"Valid\", \"Trusted\")}\n    out[\"签名者属实\"] = Reader(p, context=cfg(root_pem(root)))",
+     "    root = x509.load_pem_x509_certificates(rec[\"signer\"].encode())[0].public_bytes(ser.Encoding.DER); pq = rec.get(\"pq\")\n    out = {\"没改过\": r.get_validation_state() in (\"Valid\", \"Trusted\")}\n    out[\"签名者属实\"] = Reader(p, context=cfg(rec[\"signer\"]))")]
 
 
 def mutate(only=()):                                    # only：只跑名字里带这些字的几条（对照总是跑）。不给就全跑

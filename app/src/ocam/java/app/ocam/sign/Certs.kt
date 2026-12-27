@@ -7,10 +7,14 @@ import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1Sequence
+import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
@@ -20,6 +24,7 @@ import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.cert.X509v3CertificateBuilder
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
+import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
 // 对应 tools/sign_demo.py 的 Identity.cert。C2PA 不接受单张自签证书，所以用同一把钥匙签两张：一张根证书，一张签名证书。
@@ -66,8 +71,31 @@ object Certs {
         b.addExtension(Extension.subjectKeyIdentifier, false, ids.createSubjectKeyIdentifier(pub))
         b.addExtension(Extension.authorityKeyIdentifier, false, ids.createAuthorityKeyIdentifier(pub))
         if (!ca) b.addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.id_kp_emailProtection))
-        val der = b.build(JcaContentSignerBuilder("SHA384withECDSA").build(key)).encoded
-        return parse(der)
+        val inner = JcaContentSignerBuilder("SHA384withECDSA").build(key)
+        val n = (pub as ECPublicKey).params.order
+        val signer = object : ContentSigner {
+            override fun getAlgorithmIdentifier() = inner.algorithmIdentifier
+            override fun getOutputStream() = inner.outputStream
+            override fun getSignature(): ByteArray = lowS(inner.signature, n)
+        }
+        return parse(b.build(signer).encoded)
+    }
+
+    // ECDSA 的签名 (r, s) 换成 (r, n − s) 照样验得过。证书里只用 s 不超过一半的那一种：这样同一把钥匙、同样的内容只有一种写法的证书，
+    // 别人拿不到钥匙就变不出第二张“也验得过、指纹却不一样”的根证书。这是手机自己存身份时用的规矩（Vault.load 会查），验证别人的照片不看这一条
+    private fun lowS(sig: ByteArray, n: BigInteger): ByteArray {
+        val seq = ASN1Sequence.getInstance(sig)
+        val r = ASN1Integer.getInstance(seq.getObjectAt(0)).positiveValue
+        val s = ASN1Integer.getInstance(seq.getObjectAt(1)).positiveValue
+        return if (s <= n.shiftRight(1)) sig else DERSequence(arrayOf(ASN1Integer(r), ASN1Integer(n.subtract(s)))).encoded
+    }
+
+    /** 这张证书的签名是不是 s 不超过一半的那一种写法。 */
+    fun lowS(c: X509Certificate): Boolean = try {
+        val s = ASN1Integer.getInstance(ASN1Sequence.getInstance(c.signature).getObjectAt(1)).positiveValue
+        s.signum() > 0 && s <= (c.publicKey as ECPublicKey).params.order.shiftRight(1)
+    } catch (e: RuntimeException) {
+        false
     }
 
     fun parse(der: ByteArray): X509Certificate = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der)) as X509Certificate

@@ -160,7 +160,7 @@ object C2pa {
             } ?: throw IOException("不是这个 App 签的")
             // 正好一张根证书，一个字都不能多；信任锚用它重新写出来的那一份，不用记录里的原文（原因见 Record.signerDer）
             val rootDer = try { Record.signerDer(record.optString("signer")) } catch (e: IllegalArgumentException) { throw IOException("伪造的：" + e.message, e) }
-            val intact = first.optString("validation_state") != "Invalid"
+            val intact = first.optString("validation_state").let { it == "Valid" || it == "Trusted" }
             // 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
             val signerOk = read(f, Certs.pem(rootDer)).optString("validation_state") == "Trusted"
             // 记录里每一项的写法和长度，Record.find 已经查过了
@@ -172,7 +172,9 @@ object C2pa {
                 pqJson.isNull("sig") -> false                           // 照片里有第二把公钥，却没有第二签名：被人去掉了
                 else -> {
                     val com = record.getJSONArray("commitments").let { a -> (0 until a.length()).map { Record.raw(a.opt(it), 32) } }
-                    SoftPq.verify(pub!!, Record.pqMessage(Segments.stripC2pa(jpg), com, time.hash(), rootDer), Record.raw(pqJson.opt("sig"), SoftPq.SIG_BYTES))
+                    // 文件的头走不通，就没法知道第二签名签的是什么：算它不对，不算整个文件读不了（三处一样）
+                    val core = try { Segments.stripC2pa(jpg) } catch (e: IOException) { null }
+                    core != null && SoftPq.verify(pub!!, Record.pqMessage(core, com, time.hash(), rootDer), Record.raw(pqJson.opt("sig"), SoftPq.SIG_BYTES))
                 }
             }
             return Verdict(intact, signerOk, pq, Record.fingerprint(rootDer, pub), time)
