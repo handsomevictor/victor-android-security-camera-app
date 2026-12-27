@@ -19,6 +19,8 @@ KEYS, BOX = SRC + "java/app/ocam/crypto/Keys.kt", SRC + "java/app/ocam/crypto/Lo
 MARK, BCH, SEG = SRC + "java/app/ocam/mark/Mark128.kt", SRC + "java/app/ocam/mark/Bch.kt", SRC + "java/app/ocam/mark/Segments.kt"
 JPEG, PHOTO = SRC + "cpp/ocam_jpeg.cpp", SRC + "java/app/ocam/mark/Photo.kt"
 JPG, SELF = SRC + "java/app/ocam/mark/Jpg.kt", SRC + "java/app/ocam/ui/SelfTest.kt"
+RECORD, CERTS, RING = SRC + "java/app/ocam/sign/Record.kt", SRC + "java/app/ocam/sign/Certs.kt", SRC + "java/app/ocam/crypto/KeyRing.kt"
+EXIF = SRC + "java/app/ocam/mark/Exif.kt"
 RESULTS = "app/build/test-results/testOcamDebugUnitTest"
 
 # 名字，文件，原来的写法，改坏的写法，跑哪些测试，该由谁发现（别的测试碰巧变红不算）。
@@ -48,7 +50,27 @@ MUTANTS = [
     # 下面两处在写 JPEG 的输出里。小样张不到 64K，走不到扩容，所以要靠用真照片的那几组测试
     ("写 JPEG 扩容以后从头写", JPEG, "s->pub.next_output_byte = s->out.data() + old;", "s->pub.next_output_byte = s->out.data();", "app.ocam.mark.*", "GoldenTest BigPhotoTest RealModelTest"),
     ("写完 JPEG 不去掉没用到的尾巴", JPEG, "s->out.resize(s->out.size() - s->pub.free_in_buffer);", "s->out.resize(s->out.size());", "app.ocam.mark.*", "GoldenTest BigPhotoTest RealModelTest"),
-    ("太慢也算达标", SELF, "wrong == 0 && median <= LIMIT_MS && hottest", "wrong == 0 && hottest", "app.ocam.ui.*", "SelfTestTest#太慢就不算达标"),
+    ("太慢也算达标", SELF, "wrong == 0 && median + signMedian <= LIMIT_MS && hottest", "wrong == 0 && hottest", "app.ocam.ui.*", "SelfTestTest#太慢就不算达标"),
+    ("签名动了照片也算对", SELF, "mark?.no == i && signedRight", "mark?.no == i", "app.ocam.ui.*", "SelfTestTest#签名动了照片的内容"),
+    ("签名的时间不算进去", SELF, "median + signMedian <= LIMIT_MS", "median <= LIMIT_MS", "app.ocam.ui.*", "SelfTestTest#带签名的自检"),
+    ("钥匙的情况不查白名单", SELF, "require(SIGNING_KEYS.containsAll(signing.keys))", "require(true)", "app.ocam.ui.*", "SelfTestTest#钥匙的情况里多带一项"),
+    # 第 3 步：钥匙、签名、时间说明里电脑上测得到的部分。钥匙库和 C2PA 库只在设备上有，那一半的改坏检查记在 docs/TESTS.md
+    ("指纹不算第二把公钥", RECORD, "if (pqPub == null || pqPub.isEmpty()) ByteArray(32) else sha256(pqPub)).hex()", "ByteArray(32)).hex()", "app.ocam.sign.*", "RecordTest#标准答案 RecordTest#指纹"),
+    ("第二签名不管时间说明", RECORD, "+ timeHash + sha256(rootDer)", "+ ByteArray(32) + sha256(rootDer)", "app.ocam.sign.*", "RecordTest#标准答案 RecordTest#第二签名签的内容"),
+    ("第二签名不管是谁的根证书", RECORD, "+ timeHash + sha256(rootDer)", "+ timeHash + ByteArray(32)", "app.ocam.sign.*", "RecordTest#标准答案 RecordTest#第二签名签的内容"),
+    ("时间说明的哈希不算是不是自动对时", RECORD, 'if (phoneAuto) "1" else "0"', '"1"', "app.ocam.sign.*", "RecordTest#标准答案 RecordTest#时间说明改任何一项"),
+    ("时间说明不写可以被更改", RECORD, '.put("changeable", true)', '.put("changeable", false)', "app.ocam.sign.*", "RecordTest#读回来不变 RecordTest#公开记录的样子"),
+    ("签名的格式不查长度", RECORD, 'require(p == der.size) { "签名的格式不对" }', "", "app.ocam.sign.*", "RecordTest#DER"),
+    ("证书从生成那一刻起才有效", CERTS, "val from = Date.from(VALID_FROM)", "val from = Date.from(now)", "app.ocam.sign.*", "CertsTest#根证书和签名证书"),
+    ("签名证书不带组织名", CERTS, '"O=$ORG_NAME,CN=$LEAF_NAME"', '"CN=$LEAF_NAME"', "app.ocam.sign.*", "CertsTest#根证书和签名证书"),
+    ("签名证书也能签证书", CERTS, "if (ca) BasicConstraints(0) else BasicConstraints(false)", "BasicConstraints(0)", "app.ocam.sign.*", "CertsTest#扩展项"),
+    ("去掉 C2PA 段其实没去掉", SEG, "(if (s.marker == 0xEB) s.start else s.end) - from", "s.end - from", "app.ocam.sign.*", "SignPureTest#只少了"),
+    ("导入旧的恢复密钥换掉了当前这把", RING, "current = entries.isEmpty()))", "current = true))", "app.ocam.crypto.KeyRingTest", "KeyRingTest#导入旧的不会换掉当前这把"),
+    ("读旧照片只试当前这把恢复密钥", RING, "for (rk in all()) {", "for (rk in all().take(1)) {", "app.ocam.crypto.KeyRingTest", "KeyRingTest#两把恢复密钥各封一只锁盒"),
+    ("恢复密钥明文写进文件", RING, "Base64.getEncoder().encodeToString(wrap.seal(e.rk))", "Base64.getEncoder().encodeToString(e.rk)", "app.ocam.crypto.KeyRingTest", "KeyRingTest#文件里没有明文的恢复密钥"),
+    ("坏掉的恢复密钥文件当成没有", RING, 'if (out.count { it.current } != 1) throw IOException("恢复密钥的文件坏了")', "", "app.ocam.crypto.KeyRingTest", "KeyRingTest#文件坏了"),
+    ("成品的 EXIF 里不写时间说明", PHOTO, "if (exifNote == null) Segments.miniExif(meta.orientation) else Exif.segment(meta.orientation, exifNote)", "Segments.miniExif(meta.orientation)", "app.ocam.mark.GoldenTest", "GoldenTest#带时间说明的成品"),
+    ("EXIF 的说明按错的字节序写", EXIF, "comment.toByteArray(Charsets.UTF_16BE)", "comment.toByteArray(Charsets.UTF_16LE)", "app.ocam.mark.ExifTest", "ExifTest#写进去的方向和说明读得回来"),
 ]
 
 

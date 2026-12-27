@@ -191,3 +191,32 @@
 
 58. **结论取决于用时的逻辑，测试里要能换钟。**
     “中位时间超过 10 秒不算达标”用的是真的钟，测试里永远走不到“太慢”这一边，把这个条件删掉测试也全绿。给它一个可以换掉的钟，测试用假的。
+
+## 钥匙、签名、时间说明（第 3 步）
+
+59. **C2PA 的库：设置只通过“上下文”生效。**
+    `Reader.fromStream` 和 `Builder.fromJson` 这类不带上下文的入口不看设置：信任锚、关缩略图、不联网都不起作用，签完去验会说“不可信”。要 `C2PAContextBuilder` 建上下文，再 `Builder.fromContext`、`Reader.fromContext`。信任锚在设置里写成一整段 PEM：`trust.trust_anchors`。
+
+60. **C2PA 的库自带一份 `libc++_shared.so`，和 OpenCV 自带的撞了。**
+    两份是不同版本的 NDK 编的。让我们自己的 C++ 也用 `c++_shared`（NDK 30，最新），再用 `pickFirsts` 指定只打包这一份。
+
+61. **库会带进来权限和没用的依赖，要自己拿掉、自己查。**
+    c2pa-android 的清单里有 `USE_BIOMETRIC`，依赖里有 OkHttp、biometric、JNA。我们只用“回调签名”，这三个都不需要，在依赖上排除掉；权限在我们的清单里写 `tools:node="remove"`。`PermissionsTest` 现在检查合并以后的清单：权限只能是上游那 8 个，组件只能是上游的、我们的、androidx 的。以后每加一个库都会过这一关。
+
+62. **签名证书的主题里要有“组织名”（O）。**
+    没有的话，内置旧版库（c2pa 0.90）的 c2patool 0.27.23 把签名判成 `claimSignature.mismatch`，看上去像签名坏了；新版库（0.92，手机和参考代码用的）却认。找的办法：先让工具验它自己签的（认），再用它自带的样例证书让新版库签（认），再把我们的证书一项一项改（加上 O 就认）。只有签名证书需要，根证书不用。`tools/sign_demo.py` 也照着加了，这是改了标准，已经告诉作者。
+
+63. **证书的“从哪天起有效”不能写生成的那一刻。**
+    C2PA 的库签名时要求手机的钟在证书的有效期里。用户把钟调到过去（F7-2 试的是 2020 年），或者手机断电以后钟回到很早，就签不了名，报 `the certificate was not valid at time of signing`。证书是手机自己签的，可信靠的是公布的指纹，不靠有效期，所以写成 2000-01-01 起有效。这一点和 `tools/sign_demo.py` 不一样（它在电脑上跑）。
+
+64. **检查工具说“不对”之前，先看它认不认“对的”。**
+    `tools/signcheck.py` 第一次跑，“改 1 位，c2patool 也验不过”六条全绿，其实是 c2patool 连没改过的照片都不认（第 62 条）。现在这六条要先过“没改过的是 Valid”才算数。凡是“应该验不过”的检查，都要有“没改的验得过”垫底。
+
+65. **BouncyCastle 的 ML-DSA 要明说是哪一档。**
+    `KeyPairGenerator.getInstance("ML-DSA")` 不带参数就 `initialize`，会在里面空指针。要 `initialize(MLDSAParameterSpec.ml_dsa_65, random)`。
+
+66. **模拟器的钥匙库不给做 ML-DSA 的钥匙。**
+    Android 17 的模拟器上 `KeyPairGenerator.getInstance("ML-DSA-65", "AndroidKeyStore")` 抛 `ProviderException`，走的是“软件钥匙，用钥匙库里的 AES 钥匙包起来”这条路。硬件里的 ML-DSA 只有真机能测，记在 `docs/DEVICE_CHECKLIST.md`。
+
+67. **在测试里改系统时间：`cmd alarm set-time 毫秒数`，改完一定改回去。**
+    测试通过 `uiAutomation.executeShellCommand` 以 shell 的身份运行它，先 `settings put global auto_time 0`。改回去的时间用“改之前的时间 + 开机以后过了多久”算，放在 `finally` 里，最后再断言一次时间确实回来了。

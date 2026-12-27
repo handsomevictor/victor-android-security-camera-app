@@ -120,6 +120,7 @@ android {
             val (a, b, c) = ocam.getProperty("name").split(".").map { it.toInt() }
             versionCode = a * 10000 + b * 100 + c                 // 和 tools/release.py 的算法一样
             ndk { abiFilters += "arm64-v8a" }
+            externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared" } }       // 见下面 packaging 的说明
             buildConfigField("String", "REPO", "\"${ocam.getProperty("repo")}\"")
             resValue("string", "ocam_name", "Original")
             proguardFiles("src/ocam/proguard-ocam.pro")              // 上游的规则文件不改，我们的另放一份
@@ -138,6 +139,9 @@ android {
         }
     }
     androidResources { localeFilters += "zh-rCN"; noCompress += "onnx" }        // 模型不压缩：能直接映射进内存
+    // OpenCV 和 c2pa-android 各带一份 libc++_shared.so（NDK r27 的两个小版本），一个包里只能有一份，要用最新的。
+    // libocam 也改用共享的运行库，这样我们自己这次编译带出来的那一份（NDK 30，比它们都新）排在最前面，被选中。
+    packaging { jniLibs { pickFirsts += "lib/*/libc++_shared.so" } }
     externalNativeBuild { cmake { path = file("src/ocam/cpp/CMakeLists.txt") } }
     testOptions { unitTests.all { test ->
         if (test.name.contains("Ocam")) {
@@ -159,6 +163,14 @@ dependencies {
     "ocamImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")       // 跑 Pixel Seal 的两个网络
     "ocamImplementation"("org.tukaani:xz:1.13")                                         // 补丁的压缩
     "ocamImplementation"("org.opencv:opencv:5.1.0")                                     // 裁剪定位（A6）：SIFT 和 MAGSAC++。和参考代码用的 opencv-python 是同一个版本
+    // C2PA 签名和验证（A9）。它带的 OkHttp、按指纹的库、JNA 我们都用不到，不带进安装包：能联网的代码只有 net/Net.kt
+    "ocamImplementation"("com.github.contentauth:c2pa-android:0.1.2") {
+        exclude(group = "com.squareup.okhttp3")
+        exclude(group = "androidx.biometric")
+        exclude(group = "net.java.dev.jna")
+    }
+    "ocamImplementation"("org.bouncycastle:bcprov-jdk18on:1.81")                        // 做证书、软件版的 ML-DSA-65。和 c2pa-android 带的是同一个版本
+    "ocamImplementation"("org.bouncycastle:bcpkix-jdk18on:1.81")
     "testOcamImplementation"("junit:junit:4.13.2")
     "testOcamImplementation"("io.kotest:kotest-property:6.3.0")                         // 随机测试
     "testOcamImplementation"("com.microsoft.onnxruntime:onnxruntime:1.32.0")            // 电脑上的 ONNX Runtime，和手机上的同一个版本

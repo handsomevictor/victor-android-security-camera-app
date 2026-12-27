@@ -26,13 +26,14 @@ class SelfTestTest {
 
     /** 报告里允许出现的东西，一层一层写死。多一项就不过。 */
     private val allowed = mapOf(
-        "" to setOf("report", "format", "device", "settings", "first", "consecutive", "summary", "not_yet"),
+        "" to setOf("report", "format", "device", "signing", "settings", "first", "consecutive", "summary", "not_yet"),
         "device" to SelfTest.DEVICE_KEYS,
+        "signing" to SelfTest.SIGNING_KEYS,
         "settings" to setOf("strength", "cells", "threads", "model"),
-        "first[]" to setOf("steps_ms", "total_ms", "restore_ms", "read_ms", "restored_same", "mark_read", "input_bytes", "final_bytes", "thermal"),
+        "first[]" to setOf("steps_ms", "total_ms", "restore_ms", "read_ms", "restored_same", "mark_read", "input_bytes", "final_bytes", "thermal", "sign_ms", "signed_bytes", "signed_right"),
         "first[].steps_ms" to app.ocam.mark.Photo.STEPS.toSet(),
         "consecutive" to setOf("total_ms", "thermal"),
-        "summary" to setOf("photos", "median_ms", "min_ms", "max_ms", "wrong", "thermal_start", "thermal_max", "peak_native_mb", "peak_java_mb", "peak_total_mb", "pass"))
+        "summary" to setOf("photos", "median_ms", "sign_median_ms", "min_ms", "max_ms", "wrong", "thermal_start", "thermal_max", "peak_native_mb", "peak_java_mb", "peak_total_mb", "pass"))
     private val textAllowed = setOf("report", "device", "settings.model", "not_yet[]")            // 只有这些地方可以是文字，别的都是数字或者对错
 
     private fun walk(path: String, v: Any) {
@@ -43,8 +44,8 @@ class SelfTestTest {
                 for (key in keys) walk(if (path.isEmpty()) key else "$path.$key", v.get(key))
             }
             is JSONArray -> for (i in 0 until v.length()) walk("$path[]", v.get(i))
-            is String -> assertTrue("这里不该有文字：$path = $v", path in textAllowed || path.startsWith("device."))
-            else -> assertTrue("$path 是 ${v.javaClass}", v is Number || v is Boolean)
+            is String -> assertTrue("这里不该有文字：$path = $v", path in textAllowed || path.startsWith("device.") || path.startsWith("signing."))
+            else -> assertTrue("$path 是 ${v.javaClass}", v is Number || v is Boolean || v == JSONObject.NULL)
         }
     }
 
@@ -120,6 +121,47 @@ class SelfTestTest {
         test = SelfTest(Fixtures.model.embedder, counting, probe, sample)
         try { test.run(1, 0); throw AssertionError("应该停下") } catch (e: SelfTest.Cancelled) { /* 对 */ }
         assertEquals(3, blocks)                                         // 读也是 16 块
+    }
+
+    /** 假的签名：在文件开头塞一个 C2PA 段（APP11），内容是随便几个字节。只用于测试。 */
+    private fun fakeSigned(core: ByteArray) = core.copyOf(2) + TestPhotos.segment(0xEB, ByteArray(300) { it.toByte() }) + core.copyOfRange(2, core.size)
+    private fun signingProbe(sign: (ByteArray) -> ByteArray) = object : Probe by probe {
+        override fun signing() = mapOf("ec_where" to "TEE", "pq_where" to "WRAPPED", "pq_note" to "钥匙库不支持：NoSuchAlgorithmException", "ec_birth_certs" to "4", "network_time" to "true")
+        override fun sign(core: ByteArray, commitments: List<String>): ByteArray { assertEquals(8, commitments.size); return sign(core) }
+    }
+
+    @Test fun `带签名的自检：报告里有钥匙放在哪里、签名用时；签名的时间算进达不达标`() {
+        val json = SelfTest(Fixtures.model, signingProbe(::fakeSigned), sample, fakeClock(5_000)).run(2, 3)
+        walk("", json)
+        assertEquals("TEE", json.getJSONObject("signing").getString("ec_where"))
+        val s = json.getJSONObject("summary")
+        assertEquals(5_000, s.getLong("median_ms"))
+        assertEquals(5_000, s.getLong("sign_median_ms"))                // 处理 5 秒加签名 5 秒，正好 10 秒：达标
+        assertEquals(0, s.getInt("wrong"))
+        assertTrue(s.getBoolean("pass"))
+        json.getJSONArray("first").getJSONObject(0).let {
+            assertEquals(5_000, it.getLong("sign_ms"))
+            assertTrue(it.getBoolean("signed_right"))
+            assertEquals(it.getInt("final_bytes") + 304, it.getInt("signed_bytes"))
+        }
+        val slow = SelfTest(Fixtures.model, signingProbe(::fakeSigned), sample, fakeClock(5_001)).run(2, 3).getJSONObject("summary")
+        assertEquals(0, slow.getInt("wrong"))
+        assertFalse(slow.getBoolean("pass"))                            // 各多 1 毫秒，加起来超过 10 秒
+        val none = run(2, 3).let { it.getJSONObject("summary").isNull("sign_median_ms") && it.getJSONArray("first").getJSONObject(0).isNull("sign_ms") }
+        assertTrue("不测签名时，签名用时应该是空的", none)
+    }
+
+    @Test fun `签名动了照片的内容，算不对`() {
+        val json = SelfTest(Fixtures.model, signingProbe { core -> fakeSigned(core).also { it[it.size - 3] = (it[it.size - 3].toInt() xor 1).toByte() } }, sample, fakeClock(1)).run(2, 0)
+        assertEquals(2, json.getJSONObject("summary").getInt("wrong"))
+        assertFalse(json.getJSONObject("summary").getBoolean("pass"))
+        assertFalse(json.getJSONArray("first").getJSONObject(0).getBoolean("signed_right"))
+        assertTrue(json.getJSONArray("first").getJSONObject(0).getBoolean("restored_same"))
+    }
+
+    @Test fun `钥匙的情况里多带一项，直接拒绝`() {
+        val nosy = object : Probe by probe { override fun signing() = mapOf("ec_where" to "TEE", "fingerprint" to "abcd") }
+        try { SelfTest(Fixtures.model, nosy, sample).run(1, 0); throw AssertionError("应该拒绝") } catch (e: IllegalArgumentException) { /* 对 */ }
     }
 
     @Test fun `设备信息里多带一项，直接拒绝`() {

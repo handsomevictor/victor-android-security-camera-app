@@ -46,8 +46,10 @@ object Photo {
     /**
      * 拍到的 JPEG -> 还没签名的成品。ct 来自 [Mark128.pack]。
      * original 是“标准原图”，[restore] 还原出来的和它逐字节相同。
+     * exifNote 写进成品 EXIF 的 UserComment（F7 第 3 条的时间说明）；不给就只写方向。
      */
-    fun protect(jpg: ByteArray, k: Keys, ct: ByteArray, fields: Map<String, String>, embed: Embedder, strength: Float = STRENGTH, random: SecureRandom = SecureRandom(), lap: Lap = Lap { }): Protected {
+    fun protect(jpg: ByteArray, k: Keys, ct: ByteArray, fields: Map<String, String>, embed: Embedder, strength: Float = STRENGTH, random: SecureRandom = SecureRandom(), lap: Lap = Lap { },
+                exifNote: String? = null): Protected {
         require("origin" !in fields) { "origin 这一项由这里填" }
         val meta = Segments.meta(jpg)
         val code = Bch.encode(ct)
@@ -71,7 +73,8 @@ object Photo {
             val patch = packPatch(j, step)
             lap.done(STEPS[4])
             val sealed = Lockbox.seal(k, fields + ("origin" to "{\"sha256\": \"${sha256(original).hex()}\"}"), patch, random)
-            return Protected(Segments.put(Segments.canonical(j.write(), meta.orientation, meta.icc), sealed.blob), sealed.record, original).also { lap.done(STEPS[5]) }
+            val exif = if (exifNote == null) Segments.miniExif(meta.orientation) else Exif.segment(meta.orientation, exifNote)
+            return Protected(Segments.put(Segments.canonical(j.write(), meta.orientation, meta.icc, exif), sealed.blob), sealed.record, original).also { lap.done(STEPS[5]) }
         }
     }
 

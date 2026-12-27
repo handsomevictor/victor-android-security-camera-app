@@ -37,5 +37,12 @@
     "licenses": ["android-sdk-license", "android-sdk-arm-dbt-license"],
     "许可说明": "装 Android SDK 要接受 Google 的许可协议：android-sdk-license 管大部分工具，android-sdk-arm-dbt-license 管 ARM 的系统镜像。只有作者同意以后，才能带 --accept-licenses 运行。接受的记录在 .local/android-sdk/licenses/。",
     "统计": "android 命令默认会向 Google 上报用了哪些命令和选项。setup_local.py 每次都带 --no-metrics；自己直接运行它时也要带上。"
+  },
+  "c2patool": {
+    "用途": "在电脑上验证手机签出来的照片（F6-1）。C2PA 官方的命令行工具，开源（Apache-2.0 / MIT）",
+    "version": "0.27.23",
+    "url": "https://github.com/contentauth/c2pa-rs/releases/download/c2patool-v0.27.23/c2patool-v0.27.23-universal-apple-darwin.zip",
+    "sha256": "380647e657ed16bb7e61982bd52f6c0b49a1cd92f09dbef49febd0f4c439a673",
+    "装到": ".local/tools/c2patool"
   }
 }

@@ -1,5 +1,9 @@
 package app.ocam.ui
 
+import app.ocam.sign.C2pa
+import app.ocam.sign.Clocks
+import app.ocam.sign.Keychain
+import org.contentauth.c2pa.C2PA
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -138,12 +142,17 @@ class SelfTestActivity : AppCompatActivity() {
         if (s != null) {
             val heat = resources.getStringArray(R.array.ocam_thermal).getOrNull(s.getInt("thermal_max")) ?: getString(R.string.ocam_thermal_unknown)
             val wrong = s.getInt("wrong")
-            rows(
+            val keys = Run.result!!.optJSONObject("signing")
+            val signMs = if (s.isNull("sign_median_ms")) null else s.getLong("sign_median_ms")
+            rows(*listOfNotNull(
                 getString(R.string.ocam_selftest_result_time) to getString(R.string.ocam_selftest_result_time_value, seconds(s.getLong("median_ms")), seconds(s.getLong("min_ms")), seconds(s.getLong("max_ms"))),
                 getString(R.string.ocam_selftest_result_heat) to heat,
                 getString(R.string.ocam_selftest_result_memory) to getString(R.string.ocam_selftest_result_memory_value, s.getInt("peak_total_mb")),
                 getString(R.string.ocam_selftest_result_check) to if (wrong == 0) getString(R.string.ocam_selftest_result_check_ok, Run.result!!.getJSONArray("first").length())
-                else getString(R.string.ocam_selftest_result_check_bad, Run.result!!.getJSONArray("first").length(), wrong))
+                else getString(R.string.ocam_selftest_result_check_bad, Run.result!!.getJSONArray("first").length(), wrong),
+                signMs?.let { getString(R.string.ocam_selftest_result_sign) to getString(R.string.ocam_selftest_result_sign_value, it) },
+                keys?.optString("ec_where")?.takeIf { it.isNotEmpty() }?.let { getString(R.string.ocam_selftest_result_key1) to getString(where(it)) },
+                keys?.optString("pq_where")?.takeIf { it.isNotEmpty() }?.let { getString(R.string.ocam_selftest_result_key2) to getString(where(it)) }).toTypedArray())
             ui.ocamSelftestVerdict.setText(verdict(s))
             ui.ocamSelftestVerdict.setTextColor(getColor(if (s.getBoolean("pass")) R.color.ocam_text else R.color.ocam_warning))
             ui.ocamSelftestPath.text = Run.report?.let { getString(R.string.ocam_selftest_report_at, it.name) }
@@ -151,6 +160,16 @@ class SelfTestActivity : AppCompatActivity() {
             ui.ocamSelftestVerdict.text = Run.error
             ui.ocamSelftestVerdict.setTextColor(getColor(R.color.ocam_warning))
         }
+    }
+
+    /** 钥匙放在哪里，给人看的说法。 */
+    internal fun where(name: String): Int = when (name) {
+        "STRONGBOX" -> R.string.ocam_key_strongbox
+        "TEE" -> R.string.ocam_key_tee
+        "KEYSTORE" -> R.string.ocam_key_keystore
+        "WRAPPED" -> R.string.ocam_key_wrapped
+        "NONE" -> R.string.ocam_key_none
+        else -> R.string.ocam_key_unknown
     }
 
     private fun rows(vararg items: Pair<String, String>) {
@@ -227,6 +246,20 @@ class SelfTestActivity : AppCompatActivity() {
                 "patch" to Build.VERSION.SECURITY_PATCH, "cores" to Runtime.getRuntime().availableProcessors().toString(), "abi" to Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
                 "app" to BuildConfig.VERSION_NAME, "build" to BuildConfig.BUILD_TYPE)
             override fun thermal() = power?.currentThermalStatus ?: -1
+
+            // 钥匙用 App 真的那一套：第一次用时生成，以后拍照签名也是它。报告里只写放在哪一类地方，不写指纹和证书。
+            override fun signing(): Map<String, String> = try {
+                val me = Keychain.vault(app).identity()
+                mapOf("ec_where" to me.ecWhere.name, "pq_where" to me.pqWhere.name, "pq_note" to (me.pqNote ?: ""),
+                    "ec_birth_certs" to me.ecBirth.size.toString(), "pq_birth_certs" to me.pqBirth.size.toString(),
+                    "network_time" to (Clocks.network() != null).toString(), "gnss_time" to (Clocks.gnss() != null).toString(),
+                    "auto_time" to Clocks.statement(app).phoneAuto.toString(), "c2pa" to C2PA.version())
+            } catch (e: Exception) {
+                mapOf("error" to e.javaClass.simpleName)
+            }
+
+            override fun sign(core: ByteArray, commitments: List<String>): ByteArray =
+                C2pa.sign(Keychain.vault(app).identity(), core, commitments, Clocks.statement(app), File(app.cacheDir, "selftest-sign"))
             override fun memory(): IntArray {
                 val info = Debug.MemoryInfo().also(Debug::getMemoryInfo)
                 val java = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }

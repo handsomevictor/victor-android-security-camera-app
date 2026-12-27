@@ -1,0 +1,11 @@
+[
+ {
+  "id": 6,
+  "file": "settings.gradle.kts",
+  "fun": "",
+  "sig": "",
+  "after": "mavenCentral()",
+  "before": "}",
+  "code": "maven(\"https://jitpack.io\") { content { includeGroup(\"com.github.contentauth\") } } // OCAM 6"
+ }
+]

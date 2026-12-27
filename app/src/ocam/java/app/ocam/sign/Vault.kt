@@ -1,0 +1,245 @@
+package app.ocam.sign
+
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
+import app.ocam.crypto.Wrap
+import java.io.File
+import java.io.IOException
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 钥匙放在哪里。 */
+enum class Where {
+    STRONGBOX,      // 独立安全芯片
+    TEE,            // 处理器安全区
+    KEYSTORE,       // 钥匙库里，但不在安全硬件里（模拟器是这样）
+    WRAPPED,        // 软件钥匙：私钥用钥匙库里的 AES 钥匙加密后存在 App 私有目录
+    NONE,           // 没有这把钥匙
+}
+
+/**
+ * 这部手机的签名身份（F8）。两把私钥都取不出来；这里只有公开的东西和“拿去签”的入口。
+ * 指纹由根证书和第二把公钥一起算出，见 [Record.fingerprint]。
+ */
+class Identity internal constructor(
+    val certs: Certs.Pair,
+    val pqPub: ByteArray?,                              // 第二把公钥（原始字节）；这台设备没有第二签名就是 null
+    val ecWhere: Where,
+    val pqWhere: Where,
+    val created: Long,
+    val ecBirth: List<ByteArray>,                       // P-384 钥匙的出生证明：一串证书（DER），从钥匙自己到厂商的根
+    val pqBirth: List<ByteArray>,
+    val pqNote: String?,                                // 第二把钥匙没放进钥匙库的原因；放进去了就是 null
+    private val ecKey: PrivateKey,
+    private val pq: ((ByteArray) -> ByteArray)?,
+) {
+    val rootDer: ByteArray get() = certs.root.encoded
+    val fingerprint: String = Record.fingerprint(certs.root.encoded, pqPub)
+
+    /** 钥匙号：指纹的第一个字节，写进隐形水印（PLAN.md 5.1）。 */
+    val keyNo: Int = fingerprint.substring(0, 2).toInt(16)
+
+    /** ES384 签名，写成 C2PA 要的 96 字节。 */
+    fun signEc(data: ByteArray): ByteArray = EcdsaSig.raw(Signature.getInstance("SHA384withECDSA").run { initSign(ecKey); update(data); sign() }, 48)
+
+    /** 第二签名（ML-DSA-65）。没有第二把钥匙返回 null。 */
+    fun signPq(message: ByteArray): ByteArray? = pq?.invoke(message)
+}
+
+/**
+ * 钥匙的保管（F8、A11）。第一次用时生成，以后一直是这一套：
+ * - P-384：安卓钥匙库，放处理器安全区。不放独立安全芯片，它只保证支持 P-256（A9）。
+ * - ML-DSA-65：先试钥匙库；不支持就用软件钥匙，私钥用钥匙库里的 AES 钥匙加密保存；系统低于 Android 17 就没有第二签名。
+ * - 生成时申请出生证明（Key Attestation），只有这一次机会，证书链存进 identity.json。
+ * - 不要求每次按指纹，否则锁屏时拍的照片签不了名。
+ * dir 是 App 私有目录里的一个文件夹。name、sdk 和 keystorePq 只有测试才改：后两个用来走“系统不支持”和“钥匙库不支持”两条路。
+ */
+class Vault(private val dir: File, name: String = "ocam", private val sdk: Int = Build.VERSION.SDK_INT, private val keystorePq: Boolean = true, private val random: SecureRandom = SecureRandom()) {
+    // 钥匙库里的名字。name 只有测试才改：测试用自己的一套，不碰 App 真的那一套
+    private val ALIAS_EC = "$name.sign.ec"
+    private val ALIAS_PQ = "$name.sign.pq"
+    private val ALIAS_WRAP = "$name.wrap"
+
+    private val store: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+    private val file = File(dir, "identity.json")
+    private val lostFile = File(dir, "identity.lost.json")
+    private var cached: Identity? = null
+
+    /** 给恢复密钥和软件钥匙加密用的 AES 钥匙，在钥匙库里，取不出来。 */
+    val wrap: Wrap = object : Wrap {
+        private fun key(): SecretKey {
+            (store.getKey(ALIAS_WRAP, null) as? SecretKey)?.let { return it }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply {
+                init(KeyGenParameterSpec.Builder(ALIAS_WRAP, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            }.generateKey()
+        }
+
+        override fun seal(plain: ByteArray): ByteArray = synchronized(this@Vault) {
+            val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }      // nonce 由钥匙库自己随机生成
+            c.iv + c.doFinal(plain)
+        }
+
+        override fun open(sealed: ByteArray): ByteArray = synchronized(this@Vault) {
+            if (sealed.size < 12 + 16) throw IOException("解不开")
+            val key = store.getKey(ALIAS_WRAP, null) as? SecretKey ?: throw IOException("加密用的钥匙不在了")
+            try {
+                Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12)); doFinal(sealed, 12, sealed.size - 12) }
+            } catch (e: java.security.GeneralSecurityException) {
+                throw IOException("解不开", e)
+            }
+        }
+    }
+
+    /** 这部手机的身份。第一次调用时生成，要几秒，别在主线程上调。 */
+    @Synchronized fun identity(): Identity {
+        cached?.let { return it }
+        val id = if (!file.exists()) create() else load() ?: run {
+            // 原来那一套确实没有了。把旧的身份文件留在旁边（里面只有公开的东西），钥匙页好告诉用户“签名身份换过”
+            lostFile.delete()
+            file.renameTo(lostFile)
+            create()
+        }
+        cached = id
+        return id
+    }
+
+    val exists: Boolean get() = file.exists()
+
+    /** 这部手机的签名身份换过：原来那一套坏了或者不在了，现在用的是后来重新生成的。新照片的指纹和以前公布的不一样，要让用户知道。 */
+    val lost: Boolean get() = lostFile.exists()
+
+    private fun create(): Identity {
+        // 走到这里说明没有完整的身份：上次生成到一半被打断留下的钥匙没有签过任何照片，可以放心删掉重来
+        for (a in listOf(ALIAS_EC, ALIAS_PQ)) if (store.containsAlias(a)) store.deleteEntry(a)
+        val challenge = ByteArray(32).also(random::nextBytes)
+        val ec = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).apply {
+            initialize(KeyGenParameterSpec.Builder(ALIAS_EC, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp384r1")).setDigests(KeyProperties.DIGEST_SHA384)
+                .setAttestationChallenge(challenge).build())
+        }.generateKeyPair()
+        val ecBirth = store.getCertificateChain(ALIAS_EC).orEmpty().map { it.encoded }
+        val certs = Certs.make(ec.public, ec.private, random = random)
+        val now = System.currentTimeMillis()
+
+        var pqPub: ByteArray? = null
+        var pqWhere = Where.NONE
+        var pqBirth = emptyList<ByteArray>()
+        var wrapped: ByteArray? = null
+        var pqNote: String? = "系统低于 Android 17"
+        if (sdk >= ML_DSA_SDK) {
+            val tried = runCatching {
+                check(keystorePq) { "测试里关掉了" }
+                KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA_65, PROVIDER).apply {
+                    initialize(KeyGenParameterSpec.Builder(ALIAS_PQ, KeyProperties.PURPOSE_SIGN).setAttestationChallenge(challenge).build())
+                }.generateKeyPair()
+            }
+            val hard = tried.getOrNull()
+            pqNote = tried.exceptionOrNull()?.let { "钥匙库不支持：" + it.javaClass.simpleName }     // 只记是哪一类错，不记错误里的字
+            if (hard != null) {
+                pqPub = SoftPq.raw(hard.public.encoded)
+                pqWhere = where(hard.private)
+                pqBirth = store.getCertificateChain(ALIAS_PQ).orEmpty().map { it.encoded }
+            } else {
+                if (store.containsAlias(ALIAS_PQ)) store.deleteEntry(ALIAS_PQ)
+                val soft = SoftPq.generate(random)
+                pqPub = soft.pub
+                pqWhere = Where.WRAPPED
+                wrapped = wrap.seal(soft.pkcs8)
+                soft.pkcs8.fill(0)
+            }
+        }
+        val b64 = Base64.getEncoder()
+        val chain = { c: List<ByteArray> -> JSONArray(c.map(b64::encodeToString)) }
+        val o = JSONObject().put("v", 1).put("created", now)
+            .put("root", b64.encodeToString(certs.root.encoded)).put("leaf", b64.encodeToString(certs.leaf.encoded))
+            .put("ec_where", where(ec.private).name).put("ec_birth", chain(ecBirth))
+            .put("pq_where", pqWhere.name).put("pq_birth", chain(pqBirth)).put("pq_note", pqNote ?: JSONObject.NULL)
+            .put("pq_pub", pqPub?.let(b64::encodeToString) ?: JSONObject.NULL).put("pq_wrapped", wrapped?.let(b64::encodeToString) ?: JSONObject.NULL)
+        dir.mkdirs()
+        val tmp = File(dir, "identity.json.tmp")
+        tmp.outputStream().use { it.write(o.toString().toByteArray()); it.fd.sync() }       // 这个文件最后才写，而且是改名换上去的：有它就说明整套都齐了
+        if (!tmp.renameTo(file)) throw IOException("身份存不进去")
+        return checkNotNull(load()) { "刚生成的身份读不回来" }
+    }
+
+    /**
+     * 确实没有了（文件坏了，或者钥匙库里的钥匙不在了）返回 null，调用的地方会重新生成一套。
+     * 钥匙还在、只是这一次没取出来，或者文件是新版本写的：抛 IOException。这两种不能当成没有，否则会把还能用的钥匙删掉。
+     */
+    private fun load(): Identity? = try {
+        val o = JSONObject(file.readText())
+        if (o.getInt("v") != 1) throw IOException("钥匙的文件是新版本写的，这一版读不了")
+        if (!store.containsAlias(ALIAS_EC)) return null
+        val d = Base64.getDecoder()
+        val list = { name: String -> o.getJSONArray(name).let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } } }
+        val ecKey = store.getKey(ALIAS_EC, null) as? PrivateKey ?: throw IOException("签名钥匙暂时取不出来")
+        val pqWhere = Where.valueOf(o.getString("pq_where"))
+        val pqPub = if (o.isNull("pq_pub")) null else d.decode(o.getString("pq_pub"))
+        val pq: ((ByteArray) -> ByteArray)? = when (pqWhere) {
+            Where.NONE -> null
+            Where.WRAPPED -> if (!store.containsAlias(ALIAS_WRAP)) return null else d.decode(o.getString("pq_wrapped")).let { sealed -> { m: ByteArray -> wrap.open(sealed).let { key -> try { SoftPq.sign(key, m) } finally { key.fill(0) } } } }
+            else -> if (!store.containsAlias(ALIAS_PQ)) return null else (store.getKey(ALIAS_PQ, null) as? PrivateKey ?: throw IOException("第二把签名钥匙暂时取不出来")).let { key -> { m: ByteArray -> Signature.getInstance(KeyProperties.KEY_ALGORITHM_ML_DSA).run { initSign(key); update(m); sign() } } }
+        }
+        if (pqWhere != Where.NONE && pqPub == null) null
+        else Identity(Certs.Pair(Certs.parse(d.decode(o.getString("root"))), Certs.parse(d.decode(o.getString("leaf")))), pqPub,
+            Where.valueOf(o.getString("ec_where")), pqWhere, o.getLong("created"), list("ec_birth"), list("pq_birth"), if (o.isNull("pq_note")) null else o.getString("pq_note"), ecKey, pq)
+    } catch (e: org.json.JSONException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: java.security.GeneralSecurityException) {
+        throw IOException("签名钥匙暂时取不出来", e)
+    }
+
+    private fun where(key: PrivateKey): Where = try {
+        when (KeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java).securityLevel) {
+            KeyProperties.SECURITY_LEVEL_STRONGBOX -> Where.STRONGBOX
+            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT, KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE -> Where.TEE
+            else -> Where.KEYSTORE
+        }
+    } catch (e: java.security.GeneralSecurityException) {
+        Where.KEYSTORE
+    }
+
+    /** 把这一套全部删掉，相当于清除 App 数据。只给测试用：删了以后旧照片的签名还能验，但再也签不出同一个指纹。 */
+    @Synchronized internal fun wipe() {
+        cached = null
+        for (a in listOf(ALIAS_EC, ALIAS_PQ, ALIAS_WRAP)) if (store.containsAlias(a)) store.deleteEntry(a)
+        dir.deleteRecursively()
+    }
+
+    companion object {
+        private const val PROVIDER = "AndroidKeyStore"
+        const val ML_DSA_SDK = 37                                       // Android 17 起钥匙库支持 ML-DSA
+    }
+}
+
+/** App 里唯一的一套钥匙：签名身份和恢复密钥，都在 App 私有目录的 keys/ 里。 */
+object Keychain {
+    private var vault: Vault? = null
+    private var ring: app.ocam.crypto.KeyRing? = null
+
+    /** 钥匙文件都在这个文件夹里。它不进系统的备份和换机迁移（res/xml/ocam_data_extraction_rules.xml 里写的就是这个名字）。 */
+    fun dir(context: android.content.Context): File = File(context.filesDir, "keys")
+
+    @Synchronized fun vault(context: android.content.Context): Vault = vault ?: Vault(dir(context)).also { vault = it }
+
+    /** 恢复密钥。文件坏了、加密它的钥匙不在了，抛 IOException：不能悄悄换一把新的。 */
+    @Synchronized fun ring(context: android.content.Context): app.ocam.crypto.KeyRing =
+        ring ?: app.ocam.crypto.KeyRing(File(dir(context), "recovery.json"), vault(context).wrap).also { ring = it }
+}

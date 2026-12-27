@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +33,59 @@ class PermissionsTest {
         val all = info.providers.orEmpty().map { it.name } + info.services.orEmpty().map { it.name } + info.receivers.orEmpty().map { it.name } + info.activities.orEmpty().map { it.name }
         assertTrue("一个组件都没读到", all.any { it.endsWith("MainActivity") })
         assertTrue("ONNX Runtime 带进来的组件：${all.filter { it.contains("onnxruntime") }}", all.none { it.contains("onnxruntime", ignoreCase = true) || it.contains("telemetry", ignoreCase = true) })
+    }
+
+    /** 每加一个库都可能带进来权限和组件（ONNX Runtime 带过联网权限，c2pa-android 带过用指纹的权限）。这里按白名单查：多一样就红，逼着人看一眼。 */
+    @Test fun librariesBringNoPermissionsOrComponentsOfTheirOwn() {
+        val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_PROVIDERS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_ACTIVITIES
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        val upstream = setOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.DISABLE_KEYGUARD, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.VIBRATE, Manifest.permission.WAKE_LOCK)
+        val extra = info.requestedPermissions.orEmpty().filter { it !in upstream && !it.startsWith(context.packageName + ".") }      // 包名开头的那一个是 androidx 给不对外的广播用的
+        assertEquals("多出来的权限", emptyList<String>(), extra)
+        val all = info.providers.orEmpty().map { it.name } + info.services.orEmpty().map { it.name } + info.receivers.orEmpty().map { it.name } + info.activities.orEmpty().map { it.name }
+        val strangers = all.filter { n -> listOf("app.grapheneos.camera.", "app.ocam.", "androidx.").none(n::startsWith) }
+        assertEquals("不认识的组件", emptyList<String>(), strangers)
+    }
+
+    /**
+     * 钥匙文件夹（files/keys）不进系统的云备份和换机迁移：里面的东西是用这部手机钥匙库里的钥匙加密的，带到别处解不开。
+     * 查两样：清单用的是我们的规则；规则里云备份和换机两段都排除了 keys，上游排除的设置也还在。
+     */
+    @Test fun keysFolder_isLeftOutOfBackupAndDeviceTransfer() {
+        val android = "http://schemas.android.com/apk/res/android"
+        val rules = context.resources.getIdentifier("ocam_data_extraction_rules", "xml", context.packageName)
+        val old = context.resources.getIdentifier("ocam_full_backup_content", "xml", context.packageName)
+        assertTrue("找不到我们的备份规则", rules != 0 && old != 0)
+        context.assets.openXmlResourceParser("AndroidManifest.xml").use { m ->
+            var seen = false
+            while (m.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (m.eventType != org.xmlpull.v1.XmlPullParser.START_TAG || m.name != "application") continue
+                seen = true
+                assertEquals("清单没用我们的备份规则", rules, m.getAttributeResourceValue(android, "dataExtractionRules", 0))
+                assertEquals(old, m.getAttributeResourceValue(android, "fullBackupContent", 0))
+            }
+            assertTrue(seen)
+        }
+        fun excluded(id: Int): Map<String, Set<String>> {                // 每一段里排除了什么，写成“域:路径”
+            val out = HashMap<String, MutableSet<String>>()
+            context.resources.getXml(id).use { x ->
+                var section = ""
+                while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                    if (x.eventType != org.xmlpull.v1.XmlPullParser.START_TAG) continue
+                    when (x.name) {
+                        "cloud-backup", "device-transfer", "full-backup-content" -> section = x.name
+                        "exclude" -> out.getOrPut(section) { HashSet() }.add(x.getAttributeValue(null, "domain") + ":" + (x.getAttributeValue(null, "path") ?: ""))
+                        "include" -> throw AssertionError("规则里不该有 include：写了它，没列出来的反而都不备份了，容易看错")
+                    }
+                }
+            }
+            return out
+        }
+        val want = setOf("sharedpref:", "file:keys")
+        assertEquals(mapOf("cloud-backup" to want, "device-transfer" to want), excluded(rules))
+        assertEquals(mapOf("full-backup-content" to want), excluded(old))
+        assertEquals("钥匙不在规则写的那个文件夹里", java.io.File(context.filesDir, "keys"), app.ocam.sign.Keychain.dir(context))
     }
 
     @Test fun selfTestPage_isNotExported_exceptTheLauncherIconOfTestBuilds() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把这个项目要用的工具装进仓库里的 .local/：JDK 25、JDK 17、Android SDK（含模拟器）。
+"""把这个项目要用的工具装进仓库里的 .local/：JDK 25、JDK 17、Android SDK（含模拟器）、c2patool。
 
 不动仓库外面的任何东西，也不用全局的 JDK、SDK 和模拟器。装什么版本、从哪下载、校验值是多少，
 都写在 tools/toolchain.json；下载下来先核对校验值，对不上就停。装好的不重复装。
@@ -7,6 +7,7 @@
   python3 tools/setup_local.py check                    只看缺什么，不下载
   python3 tools/setup_local.py jdk                      装两个 JDK，并写好 .local/gradle/gradle.properties
   python3 tools/setup_local.py sdk --accept-licenses    装 Android SDK。Google 的许可协议要作者先同意
+  python3 tools/setup_local.py c2patool                 装 c2patool（电脑上验证 C2PA 签名用）
   python3 tools/setup_local.py all --accept-licenses    全部
 
 Android SDK 的包用新的 android 命令装（sdkmanager 已经只是它的外壳）。它默认会向 Google 上报用了哪些命令，
@@ -31,6 +32,7 @@ PACKAGES = PLAN["android_sdk"]["packages"]
 DOWNLOADS = LOCAL / "downloads"
 JAVA = {v: JDK / v / "Contents/Home" for v in PLAN["jdk"]}
 ANDROID = SDK / "cmdline-tools/latest/bin/android"
+C2PATOOL = ROOT / PLAN["c2patool"]["装到"] / "c2patool"
 
 
 def fetch(url, algo, want):                             # 下载到 .local/downloads/，核对校验值；已有而且对得上就不再下
@@ -118,6 +120,22 @@ def sdk(accept):
     check()
 
 
+def c2patool_version():
+    if not C2PATOOL.exists():
+        return ""
+    r = subprocess.run([str(C2PATOOL), "--version"], capture_output=True, text=True)
+    return r.stdout.strip().split(" ")[-1] if r.returncode == 0 else ""
+
+
+def c2patool():
+    spec = PLAN["c2patool"]
+    if c2patool_version() != spec["version"]:
+        unpack(fetch(spec["url"], "sha256", spec["sha256"]), C2PATOOL.parent)
+        if c2patool_version() != spec["version"]:
+            die("c2patool 装上了但跑不起来，或者版本不是 %s" % spec["version"])
+    print("c2patool：%s，在 %s" % (c2patool_version(), C2PATOOL.parent.relative_to(ROOT)))
+
+
 def check():
     ok = True
     for v, spec in PLAN["jdk"].items():
@@ -129,6 +147,9 @@ def check():
     for p, spec in PACKAGES.items():
         ok &= p not in lack
         print("%s  %s %s（%s）%s" % ("缺" if p in lack else "有", p, spec["version"], spec["用途"], "，现在装着的是 %s" % version_of(p) if p in lack and version_of(p) else ""))
+    have = c2patool_version() == PLAN["c2patool"]["version"]
+    ok &= have
+    print("%s  c2patool %s（%s）%s" % ("有" if have else "缺", PLAN["c2patool"]["version"], PLAN["c2patool"]["用途"], "" if have else "，用 python3 tools/setup_local.py c2patool 装"))
     print("都在 %s 里。" % LOCAL.relative_to(ROOT) if ok else "缺的用 python3 tools/setup_local.py all --accept-licenses 装（许可协议要作者先同意）。")
     return ok
 
@@ -143,8 +164,11 @@ if __name__ == "__main__":
         jdk()
     elif c == "sdk":
         sdk(accept)
+    elif c == "c2patool":
+        c2patool()
     elif c == "all":
         jdk()
         sdk(accept)
+        c2patool()
     else:
         sys.exit(__doc__)

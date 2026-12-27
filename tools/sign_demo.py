@@ -25,8 +25,10 @@ class Identity:                                         # 手机上两把私钥�
         self.pq_pub = self.pq.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw) if pq else b""
         self.fingerprint = R.fingerprint(der(self.root), self.pq_pub)
     def cert(self, cn, ca):                             # 单张自签证书会被 C2PA 拒绝，所以用同一把钥匙签“根证书 + 签名证书”两张
-        now = datetime.datetime.now(datetime.timezone.utc); nm = lambda c: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, c)]); pub = self.key.public_key()
-        b = (x509.CertificateBuilder().subject_name(nm(cn)).issuer_name(nm("Device Root")).public_key(pub).serial_number(x509.random_serial_number())
+        now = datetime.datetime.now(datetime.timezone.utc); pub = self.key.public_key()
+        # 签名证书的主题里要有组织名 O：没有的话，内置旧版库（0.90）的 c2patool 0.27.23 会把签名判成不对（claimSignature.mismatch），新版库才认。写的是 App 的代号，不是人名
+        nm = lambda c, org=False: x509.Name(([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "ocam")] if org else []) + [x509.NameAttribute(NameOID.COMMON_NAME, c)])
+        b = (x509.CertificateBuilder().subject_name(nm(cn, not ca)).issuer_name(nm("Device Root")).public_key(pub).serial_number(x509.random_serial_number())
              .not_valid_before(now - datetime.timedelta(minutes=5)).not_valid_after(now + datetime.timedelta(days=9000 if ca else 8900))
              .add_extension(x509.BasicConstraints(ca, 0 if ca else None), True)
              .add_extension(x509.KeyUsage(not ca, False, False, False, False, ca, ca, False, False), True)

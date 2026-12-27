@@ -39,6 +39,21 @@ object Segments {
         }
     }
 
+    /**
+     * 去掉 C2PA 段（APP11），得到签名前的文件，逐字节相同。别的字节一个都不丢，连段前面垫的 FF 也留着：
+     * 这样在成品里多塞一个字节也验不过。对应 tools/ocam_ref.py 的 strip_c2pa。
+     */
+    fun stripC2pa(jpg: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream(jpg.size)
+        out.write(jpg, 0, 2)
+        var from = 2
+        for (s in walk(jpg)) {
+            out.write(jpg, from, (if (s.marker == 0xEB) s.start else s.end) - from)
+            from = s.end
+        }
+        return out.toByteArray()
+    }
+
     private fun starts(b: ByteArray, s: Seg, head: ByteArray) = s.end - s.start >= 4 + head.size && head.indices.all { b[s.start + 4 + it] == head[it] }
 
     class Meta(val orientation: Int, val icc: ByteArray)
@@ -85,10 +100,13 @@ object Segments {
         return byteArrayOf(0xFF.toByte(), 0xE1.toByte(), 0, 0x22) + EXIF + byteArrayOf('M'.code.toByte(), 'M'.code.toByte(), 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, o.toByte(), 0, 0, 0, 0, 0, 0)
     }
 
-    /** “标准原图”：libocam 写出来的文件，加上方向和色彩配置，别的附加段一个都不带。 */
-    fun canonical(written: ByteArray, o: Int, icc: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(written.size + icc.size + 64)
-        out.write(written, 0, 2); out.write(miniExif(o)); out.write(icc)
+    /**
+     * “标准原图”：libocam 写出来的文件，加上方向和色彩配置，别的附加段一个都不带。
+     * 成品也用它写，只是 EXIF 那一段（exif）可以多带几项，见 [Exif]；还原时参考代码和我们都只认里面的方向。
+     */
+    fun canonical(written: ByteArray, o: Int, icc: ByteArray, exif: ByteArray = miniExif(o)): ByteArray {
+        val out = ByteArrayOutputStream(written.size + icc.size + exif.size + 64)
+        out.write(written, 0, 2); out.write(exif); out.write(icc)
         for (s in walk(written)) if (s.marker !in 0xE0..0xEF && s.marker != 0xFE) out.write(written, s.start, s.end - s.start)
         return out.toByteArray()
     }

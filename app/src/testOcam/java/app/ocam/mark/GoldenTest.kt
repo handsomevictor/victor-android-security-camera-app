@@ -82,4 +82,22 @@ class GoldenTest {
         }
         println("系数改动：$total 个里有 $differ 个和参考代码不一样")
     }
+
+    @Test fun `带时间说明的成品：说明在 EXIF 里读得回来，别的都一样，照样能还原`() {
+        val ct = Fixtures.hex(doc.getString("encrypted"))
+        val note = "Time from phone clock; it can be changed. 时间来自手机时钟，可以被更改。"
+        val name = names.first()
+        val plain = Photo.protect(Fixtures.goldenFile("$name.jpg"), k, ct, mapOf("name" to "\"测试\""), Fixtures.goldenEmbed, strong)
+        val out = Photo.protect(Fixtures.goldenFile("$name.jpg"), k, ct, mapOf("name" to "\"测试\""), Fixtures.goldenEmbed, strong, exifNote = note)
+        assertEquals(null, Exif.userComment(plain.final))
+        assertEquals(note, Exif.userComment(out.final))
+        assertEquals(Segments.meta(plain.final).orientation, Segments.meta(out.final).orientation)
+        assertArrayEquals(plain.original, out.original)
+        // 只有 EXIF 那一段不一样：去掉 APP1 以后，两个成品的画面数据一样长（补丁里的随机数不同，内容不比）
+        fun rest(b: ByteArray) = Segments.walk(b).filter { it.marker != 0xE1 }.sumOf { it.end - it.start }
+        assertEquals(rest(plain.final), rest(out.final))
+        val back = Photo.restore(out.final, k)
+        assertTrue(back.same && back.original.contentEquals(out.original))
+        assertEquals("\"测试\"", back.box.getValue("name").value)
+    }
 }
