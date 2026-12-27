@@ -78,7 +78,9 @@ class DebugReceiver : BroadcastReceiver() {
         for (r in engine.index.all()) if (prefix in r.name) index.put(JSONObject().put("name", r.name).put("uri", r.uri).put("sha256", r.sha256).put("no", r.no).put("kept", r.kept.name)
             .put("signed", r.signed).put("error", r.error ?: JSONObject.NULL).put("fingerprint", r.fingerprint))
         val out = File(app.getExternalFilesDir(null), "debug").apply { mkdirs() }
-        File(out, "state.json.tmp").writeText(JSONObject().put("album", album).put("index", index).put("stage", JSONArray(engine.stage.all())).put("pid", android.os.Process.myPid()).toString())
+        File(out, "state.json.tmp").writeText(JSONObject().put("album", album).put("index", index).put("stage", JSONArray(engine.stage.all()))
+            .put("stage_info", JSONArray(engine.stage.all().map { id -> engine.stage.read(id).let { m -> "$id:${m?.optString("state", "staged")}:tries=${m?.optInt("tries", 0)}:jpg=${engine.stage.jpg(id).exists()}" } }))
+            .put("pid", android.os.Process.myPid()).toString())
         File(out, "state.json.tmp").renameTo(File(out, "state.json"))
     }
 

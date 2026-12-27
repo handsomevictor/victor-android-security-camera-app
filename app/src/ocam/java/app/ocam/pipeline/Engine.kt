@@ -73,7 +73,7 @@ class Engine private constructor(private val app: Context) {
             if (BuildConfig.DEBUG) m.trace = { e -> android.util.Log.w("ocam", e.javaClass.name + e.stackTrace.take(8).joinToString("") { "\n  at " + it.className + "." + it.methodName + ":" + it.lineNumber }) }
         }
 
-    private val pipeline = Pipeline(stage, maker, MediaAlbum(app), index, at = ::crashAt, done = ::published)
+    private val pipeline = Pipeline(stage, maker, MediaAlbum(app), index, at = ::crashAt, done = ::published).also { it.trace = maker.trace }
 
     /** 进程启动时做一次：收拾上次留下的，有没处理完的就接着做。在处理线程上跑，不占主线程。 */
     private fun start() = worker.execute {
@@ -85,6 +85,12 @@ class Engine private constructor(private val app: Context) {
         } finally { recovered.countDown() }
         if (!diedOfCrash()) pipeline.forgive()
         try { Keychain.vault(app).identity(); Keychain.ring(app).current() } catch (e: Exception) { /* 钥匙出了问题：拍照时照 F2 的表处理，钥匙页会说明 */ }
+        if (stage.ready().isNotEmpty()) kick()
+    }
+
+    /** 开机以后叫一次（[BootReceiver]）：等收拾完上次留下的，暂存里还有没处理的就接着做。重复叫没有关系。 */
+    fun resume() {
+        recovered.await()
         if (stage.ready().isNotEmpty()) kick()
     }
 

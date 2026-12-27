@@ -15,6 +15,7 @@ check 必须把下一版的三处改动都指出来；merge 必须合并成功�
 不碰真的仓库，不联网。签名用的两把钥匙是假的，只用于测试：现造在临时文件夹里，用完连文件夹一起删掉，哪里都不留。
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -64,7 +65,6 @@ def release(u, tag, fake_key, note):                    # 在假的上游里发�
 
 
 def spoiled(w):                                         # 把上游的文件或我们的布局各弄坏一处，hooks 每次都必须变红；弄完还原
-    import re
     add = lambda line: lambda s: s.rstrip("\n") + "\n" + line + "\n"                                # noqa: E731
     cases = [("上游的 .kt 多了一行", APP, add("val fakeExtra = 1")),
              ("上游的 .kt 改了一个字", APP, lambda s: s.replace("import android.app.Application", "import android.app.Application ", 1)),
@@ -117,7 +117,14 @@ def run(d):
     # 我们这边：信任“上游的钥匙”，有一个接口，有一份重画的布局
     with open(w / "tools/allowed_signers", "a", encoding="utf-8") as f:
         f.write("fake-upstream@test " + (d / "fake_upstream_key.pub").read_text(encoding="utf-8"))
-    swap(w / SAVER, OLD_FUN, OLD_FUN + HOOK)
+    global HOOK
+    saver = (w / SAVER).read_text(encoding="utf-8")
+    assert saver.count(OLD_FUN) == 1, "上游的代码变了，这个测试要跟着改：%s 里找不到 %r" % (SAVER, OLD_FUN.strip())
+    first = saver.split(OLD_FUN)[1].split("\n")[0] + "\n"
+    if first.rstrip().endswith("// OCAM 1"):            # 第 4 步以后仓库里已经真的插着接口 1：就用它，不再插一行假的
+        HOOK = first
+    else:
+        swap(w / SAVER, OLD_FUN, OLD_FUN + HOOK)
     if not (w / OUR_LAYOUT).exists():
         (w / OUR_LAYOUT).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(w / LAYOUT, w / OUR_LAYOUT)
@@ -125,7 +132,7 @@ def run(d):
     git(w, "add", "-A")
     git(w, "commit", "-q", "-m", "一个接口，一份布局")
     code, out = upstream(w, "hooks")
-    assert code == 0 and "接口 1 个" in out and "一行没动" in out, out
+    assert code == 0 and re.search(r"接口 [1-9]\d* 个", out) and "一行没动" in out, out
     spoiled(w)
 
     # 下一版：三处改动，上游签的

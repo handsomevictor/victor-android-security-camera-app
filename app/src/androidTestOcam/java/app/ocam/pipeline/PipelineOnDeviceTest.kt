@@ -204,6 +204,26 @@ class PipelineOnDeviceTest {
         assertEquals(0, C2pa.netAttempts.get())
     }
 
+    /**
+     * F2-3：开机以后自己接着做。照片刚拍完就断电时，交给系统的任务可能没存下来（docs/LESSONS.md 第 103 条），
+     * 所以开机广播来了要自己把暂存里的处理掉。这里不叫 drain()，也不叫 kick()：只有 [BootReceiver] 能让它动起来。
+     */
+    @Test fun afterBoot_theWaitingPhotoIsProcessed_withoutAnyoneOpeningTheApp() {
+        engine.paused = true
+        send(0, asset("o6.jpg"))
+        engine.paused = false                                           // 现在没有人叫它干活：照片停在暂存里
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_USER_PRESENT))       // 别的广播不理
+        Thread.sleep(1500)
+        assertEquals("不是开机广播，不该动", 1, engine.waiting())
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        val end = System.currentTimeMillis() + 120_000
+        while (engine.waiting() != 0 && System.currentTimeMillis() < end) Thread.sleep(500)
+        assertEquals("开机广播以后 2 分钟内该处理完", 0, engine.waiting())
+        val row = engine.index.all().single { it.name == name(0) }
+        assertEquals(Kept.PROTECTED, row.kept)
+        assertEquals(row.sha256, sha256(read(album().getValue(name(0)))).hex())
+    }
+
     /** F2 第 7 条、接口 5：处理完之前，App 自己的相册里看得到，系统相册里还没有；处理完，地址换成相册里的。 */
     @Test fun whileProcessing_photoShowsInAppGalleryOnly_thenMovesToTheAlbum() {
         val jpg = asset("o6.jpg")

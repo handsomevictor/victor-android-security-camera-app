@@ -59,6 +59,9 @@ interface Index {
 class Pipeline(private val stage: Stage, private val maker: Maker, private val album: Album, private val index: Index,
                private val at: (Int) -> Unit = { }, private val done: (id: String, row: Row) -> Unit = { _, _ -> }) {
 
+    /** 只给调试版用：这张这次没做成时，把是哪一类错、出在哪一行告诉它。不给异常的文字（里面可能有路径）。 */
+    var trace: ((Throwable) -> Unit)? = null
+
     /** 把暂存目录里能处理的都处理掉。返回还剩几张没处理完（出了错，下次再试）。 */
     @Synchronized fun drain(): Int {
         var left = 0
@@ -123,8 +126,10 @@ class Pipeline(private val stage: Stage, private val maker: Maker, private val a
             done(id, row)
             return true
         } catch (e: IOException) {
+            trace?.invoke(e)
             return false                                                // 存储满了、相册暂时写不了：照片还在暂存目录里，下次再试
         } catch (e: org.json.JSONException) {
+            trace?.invoke(e)
             // 拍摄信息缺了东西（不该发生）。照片不能丢：当成刚拍的重做
             return stage.update(id) { it.put("state", STAGED) } == null
         }

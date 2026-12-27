@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -41,6 +42,21 @@ class SealService : Service() {
     override fun onTimeout(startId: Int) = stopSelf()
 
     companion object { const val CHANNEL = "ocam_work" }
+}
+
+/**
+ * 开机（解锁）以后接着做（F2-3）。照片刚拍完手机就断电时，WorkManager 交给系统的那个任务可能还没存盘，
+ * 开机后就没人来叫我们，照片会一直停在暂存里，直到用户下次打开相机（docs/LESSONS.md 第 103 条）。所以自己也听一下开机。
+ * 不对外，只有系统发得进来。暂存里没有东西就什么都不做。
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val pending: PendingResult? = goAsync()                          // 测试里直接叫这个函数时没有它
+        Thread({
+            try { Engine.get(context.applicationContext).resume() } catch (e: RuntimeException) { /* 下次打开相机时还会接着做 */ } finally { pending?.finish() }
+        }, "ocam-boot").start()
+    }
 }
 
 /** 前台服务没做完的（到时限、进程被杀、重启手机），由它接着做。不加网络条件。 */

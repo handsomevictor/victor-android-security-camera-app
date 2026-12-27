@@ -34,7 +34,8 @@ PHOTOS = ["real.jpg", "o6.jpg"]
 BASE = 1_925_000_000_000                                # 2031 年元旦前后；一张比一张晚一秒
 STEPS = ["隐形水印", "锁盒和补丁", "签名", "联网时间戳", "读回验证", "写进相册", "记索引", "删暂存"]
 GRACE = 20                                              # 进程被杀以后，先等系统这么多秒，看它会不会自己接着做
-LIMIT = 60                                              # 重新打开 App 以后，照片最晚多少秒出现在相册里
+LIMIT = 120                                             # 重新打开 App 以后，两张照片最晚多少秒都出现在相册里。F2-2 只要求“一张不少、一张不多”，没有时限；
+                                                        # 这个数是防卡死用的：调试版在模拟器上处理一张要 8 到 25 秒，重新打开相机时预览还会抢 CPU，量到过 23 到 57 秒
 problems = []
 
 
@@ -103,10 +104,12 @@ def prepare():
         sys.exit("相册里还有上次留下的 2031 年的照片，删不掉")
 
 
-def wait_album(want, seconds):
+def wait_album(want, seconds, first=False):
+    """等相册里正好是 want 这几张。first：只等其中第一张出现。返回等了多久，没等到返回 None。"""
     start = time.time()
     while time.time() - start < seconds:
-        if in_album() == want:
+        got = in_album()
+        if got == want or (first and want[0] in got):
             return time.time() - start
         time.sleep(2)
     return None
@@ -179,6 +182,20 @@ def kill_at(step, tmp):
         emu("shell", "input", "keyevent", "KEYCODE_HOME", check=False)
     if expect(took is not None, f"{what}：重新打开 App，照片 {LIMIT} 秒内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
         check_result(tmp, what)
+    else:
+        scene(tmp, what)
+
+
+def scene(tmp, what):
+    """没等到照片时把现场留下来：进程在不在、暂存里每张停在哪一步、系统日志里和我们有关的最后几百行（日志只留在本机的 .local/ 里）。"""
+    was = alive()
+    s = state(tmp)
+    log = emu("logcat", "-d", "-t", "3000", check=False)
+    keep = [line for line in log.splitlines() if any(k in line for k in ("ocam", "AndroidRuntime", "WM-", "lowmemorykiller", "ActivityManager: Process", "ActivityManager: Killing", "am_proc", "JobScheduler"))]
+    out = ROOT / ".local/tests/logs" / time.strftime("kill-scene-%m%d-%H%M%S.txt")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(keep[-600:]), encoding="utf-8")
+    print("      现场：进程%s；暂存 %s；索引 %s；日志在 %s" % ("在" if was else "不在", s.get("stage_info", s["stage"]), [(r["name"], r["kept"], r["error"]) for r in s["index"]], out.relative_to(ROOT)))
 
 
 def away(tmp):
@@ -224,8 +241,11 @@ def reboot(tmp, when):
         sys.exit("模拟器重启以后没起来\n" + (r.stdout + r.stderr)[-400:])
     emu("shell", "input", "keyevent", "KEYCODE_WAKEUP", check=False)
     emu("shell", "input", "keyevent", "KEYCODE_MENU", check=False)
-    took = wait_album(names(), 60)
-    if expect(took is not None, f"{what}：开机解锁后 1 分钟内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
+    start = time.time()                                 # F2-3 说的是“拍完立刻重启，解锁后 1 分钟内出现”：按第一张算；送进去的是两张，第二张再给 1 分钟
+    one = wait_album(names(), 60, first=True)
+    expect(one is not None, f"{what}：开机解锁后 1 分钟内出现在相册里" + (f"（第一张用了 {one:.0f} 秒）" if one is not None else f"（现在相册里有 {in_album()}）"))
+    took = wait_album(names(), 120 - (time.time() - start)) if one is not None else None
+    if expect(took is not None, f"{what}：两张 2 分钟内都在相册里" + (f"（共用了 {time.time() - start:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
         done = settle(tmp, 90)                          # 断电前已经进了相册的，开机后 App 还要把没落盘的那几步补上，照片“在相册里”不等于做完了
         expect(done is not None, f"{what}：开机后 90 秒内把剩下的事做完（暂存清空）" + (f"（又用了 {done:.0f} 秒）" if done is not None else ""))
         check_result(tmp, what, power_cut=True)
