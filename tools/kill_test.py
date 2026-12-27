@@ -34,8 +34,10 @@ PHOTOS = ["real.jpg", "o6.jpg"]
 BASE = 1_925_000_000_000                                # 2031 年元旦前后；一张比一张晚一秒
 STEPS = ["隐形水印", "锁盒和补丁", "签名", "联网时间戳", "读回验证", "写进相册", "记索引", "删暂存"]
 GRACE = 20                                              # 进程被杀以后，先等系统这么多秒，看它会不会自己接着做
-LIMIT = 120                                             # 重新打开 App 以后，两张照片最晚多少秒都出现在相册里。F2-2 只要求“一张不少、一张不多”，没有时限；
-                                                        # 这个数是防卡死用的：调试版在模拟器上处理一张要 8 到 25 秒，重新打开相机时预览还会抢 CPU，量到过 23 到 57 秒
+LIMIT = 120                                             # 重新打开 App 以后，这么多秒里一步都没往前做，就算卡死了。F2-2 只要求“一张不少、一张不多”，没有时限；
+                                                        # 调试版在模拟器上处理一张要 8 到 25 秒，重新打开相机时预览还会抢 CPU，量到过 23 到 57 秒；
+                                                        # 电脑同时忙着别的事时量到过两张 140 秒以上（照片没丢，只是慢）。所以看的是“还在不在往前做”，不是总共多久
+CAP = 600                                               # 一直在往前做，最多也只等这么久
 problems = []
 
 
@@ -114,15 +116,32 @@ def prepare():
         sys.exit("相册里还有上次留下的 2031 年的照片，删不掉")
 
 
-def wait_album(want, seconds, first=False):
-    """等相册里正好是 want 这几张。first：只等其中第一张出现。返回等了多久，没等到返回 None。"""
-    start = time.time()
-    while time.time() - start < seconds:
+def progress():
+    """调试版每做完一步在日志里记一行。行数在涨，就是还在往前做。"""
+    return emu("logcat", "-d", "-s", "ocam:I", check=False).count(" done")
+
+
+def wait_album(want, seconds, first=False, patient=False):
+    """等相册里正好是 want 这几张。first：只等其中第一张出现。返回等了多久，没等到返回 None。
+
+    patient：seconds 不是总时间，是“这么久一步都没往前做”才放弃；一直在往前做就接着等，最多 CAP 秒。
+    """
+    start = last = time.time()
+    seen = progress() if patient else 0
+    while True:
         got = in_album()
         if got == want or (first and want[0] in got):
             return time.time() - start
+        now = time.time()
+        if patient:
+            n = progress()
+            if n != seen:
+                seen, last = n, now
+            if now - last >= seconds or now - start >= CAP:
+                return None
+        elif now - start >= seconds:
+            return None
         time.sleep(2)
-    return None
 
 
 def check_result(tmp, what, power_cut=False):
@@ -196,9 +215,11 @@ def kill_at(step, tmp):
         print(f"      系统自己把 App 叫起来做完了，用了 {took:.0f} 秒")
     else:
         emu("shell", "am", "start", "-n", f"{PKG}/app.grapheneos.camera.ui.activities.MainActivity")
-        took = wait_album(names(), LIMIT)
+        took = wait_album(names(), LIMIT, patient=True)
         emu("shell", "input", "keyevent", "KEYCODE_HOME", check=False)
-    if expect(took is not None, f"{what}：重新打开 App，照片 {LIMIT} 秒内出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（现在相册里有 {in_album()}）")):
+    if expect(took is not None, f"{what}：重新打开 App，照片都出现在相册里" + (f"（用了 {took:.0f} 秒）" if took is not None else f"（{LIMIT} 秒没有往前做，或者超过了 {CAP} 秒；现在相册里有 {in_album()}）")):
+        if took > LIMIT:
+            print(f"记一笔  {what}：用了 {took:.0f} 秒，比平时的 23 到 57 秒慢得多。照片没丢；多半是电脑同时在忙别的")
         check_result(tmp, what)
     else:
         scene(tmp, what)

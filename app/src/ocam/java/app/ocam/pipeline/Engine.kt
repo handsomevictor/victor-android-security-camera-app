@@ -205,6 +205,7 @@ class Engine private constructor(private val app: Context) {
     /** 只有调试版才有：`files/crash-at` 里写着第几步，做完那一步就把自己杀掉（F2-2 的测试用）。 */
     private fun crashAt(step: Int) {
         if (!BuildConfig.DEBUG) return
+        android.util.Log.i("ocam", "step $step done")                   // 只有第几步，没有照片的任何信息。测试脚本靠它看“还在往前做”
         val f = File(app.filesDir, "crash-at")
         if (!f.exists() || f.readText().trim().toIntOrNull() != step) return
         f.delete()
