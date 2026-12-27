@@ -10,4 +10,7 @@
     <color name="ocam_jade">#0F7A56</color>
     <color name="ocam_on_jade">#FFFFFF</color>
     <color name="ocam_warning">#8A5200</color>
+    <color name="ocam_switch_off">#C3C7C5</color>
+    <color name="ocam_switch_knob">#FFFFFF</color>
+    <color name="ocam_press">#1F141617</color>
 </resources>

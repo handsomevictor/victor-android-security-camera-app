@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 用代码搭的页面里，测试和读屏要认得出的几个控件。 -->
+<resources>
+    <item name="ocam_page_scroll" type="id"/>
+    <item name="ocam_page_back" type="id"/>
+    <item name="ocam_row_sign" type="id"/>
+    <item name="ocam_row_watermark" type="id"/>
+    <item name="ocam_row_restore" type="id"/>
+    <item name="ocam_row_stamp" type="id"/>
+    <item name="ocam_row_updates" type="id"/>
+    <item name="ocam_row_weekly" type="id"/>
+    <item name="ocam_row_visible" type="id"/>
+    <item name="ocam_row_keys" type="id"/>
+    <item name="ocam_row_selftest" type="id"/>
+    <item name="ocam_row_time" type="id"/>
+    <item name="ocam_row_item" type="id"/>
+    <item name="ocam_notice_start" type="id"/>
+    <item name="ocam_about_skip" type="id"/>
+    <item name="ocam_about_continue" type="id"/>
+    <item name="ocam_fingerprint" type="id"/>
+    <item name="ocam_recovery_text" type="id"/>
+    <item name="ocam_row_wait_focus" type="id" />
+    <item name="ocam_row_focus_hold" type="id" />
+    <item name="ocam_row_selfie_light" type="id" />
+    <item name="ocam_scan_frame" type="id"/>
+    <item name="ocam_scan_all" type="id"/>
+</resources>

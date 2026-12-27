@@ -1,53 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 默认语言是英文；中文在 values-zh-rCN/ 的同名文件里。两边的名字要一样多。 -->
 <resources>
-    <string name="ocam_selftest_title">自检</string>
-    <string name="ocam_selftest_launcher">Original 自检</string>
-    <string name="ocam_selftest_intro">用程序画的样张把整套处理跑 25 遍，量一量这台手机处理一张要多久、会不会发烫。不联网，不碰你的照片，大约几分钟。</string>
-    <string name="ocam_selftest_start">开始</string>
-    <string name="ocam_selftest_stop">停下</string>
-    <string name="ocam_selftest_stopping">正在停下…</string>
-    <string name="ocam_selftest_again">再跑一次</string>
-    <string name="ocam_selftest_save">把报告存到别处</string>
-    <string name="ocam_selftest_preparing">正在准备</string>
-    <string name="ocam_selftest_progress">第 %1$d 张，共 %2$d 张</string>
-    <string name="ocam_selftest_last">上一张用了 %1$s 秒</string>
-    <string name="ocam_selftest_stopped">已经停下，没有生成报告。</string>
-    <string name="ocam_selftest_failed">没跑完：%1$s</string>
-    <string name="ocam_selftest_result_time">处理一张</string>
-    <string name="ocam_selftest_result_time_value">中位 %1$s 秒，最快 %2$s，最慢 %3$s</string>
-    <string name="ocam_selftest_result_heat">发热（系统的温控状态，最高到过）</string>
-    <string name="ocam_selftest_result_memory">内存峰值</string>
+    <string name="ocam_selftest_title">Self-test</string>
+    <string name="ocam_selftest_launcher">Original self-test</string>
+    <string name="ocam_selftest_intro">Runs the whole processing 25 times on generated sample pictures to measure how long one photo takes on this phone and whether it gets hot. It stays offline and does not touch your photos. It takes a few minutes.</string>
+    <string name="ocam_selftest_start">Start</string>
+    <string name="ocam_selftest_stop">Stop</string>
+    <string name="ocam_selftest_stopping">Stopping…</string>
+    <string name="ocam_selftest_again">Run again</string>
+    <string name="ocam_selftest_save">Save the report elsewhere</string>
+    <string name="ocam_selftest_preparing">Getting ready</string>
+    <string name="ocam_selftest_progress">Photo %1$d of %2$d</string>
+    <string name="ocam_selftest_last">The last one took %1$s s</string>
+    <string name="ocam_selftest_stopped">Stopped. No report was made.</string>
+    <string name="ocam_selftest_failed">Did not finish: %1$s</string>
+    <string name="ocam_selftest_result_time">Processing one photo</string>
+    <string name="ocam_selftest_result_time_value">Median %1$s s, fastest %2$s, slowest %3$s</string>
+    <string name="ocam_selftest_result_heat">Heat (highest system thermal status reached)</string>
+    <string name="ocam_selftest_result_memory">Peak memory</string>
     <string name="ocam_selftest_result_memory_value">%1$d MB</string>
-    <string name="ocam_selftest_result_check">还原、读水印、签名</string>
-    <string name="ocam_selftest_result_sign">签名一张</string>
-    <string name="ocam_selftest_result_sign_value">%1$d 毫秒</string>
-    <string name="ocam_selftest_result_key1">第一把签名钥匙（P-384）</string>
-    <string name="ocam_selftest_result_key2">第二把签名钥匙（ML-DSA-65）</string>
-    <string name="ocam_key_strongbox">在独立安全芯片里</string>
-    <string name="ocam_key_tee">在处理器安全区里</string>
-    <string name="ocam_key_keystore">在钥匙库里，不在安全硬件里</string>
-    <string name="ocam_key_wrapped">软件钥匙，由钥匙库里的钥匙加密保存</string>
-    <string name="ocam_key_none">没有：这台手机不支持</string>
-    <string name="ocam_key_unknown">不知道</string>
-    <string name="ocam_selftest_result_check_ok">%1$d 张全对</string>
-    <string name="ocam_selftest_result_check_bad">%1$d 张里有 %2$d 张不对</string>
-    <string name="ocam_selftest_verdict_ok">达标：处理一张不超过 10 秒，也没有热到降速。</string>
-    <string name="ocam_selftest_verdict_slow">没达标：处理一张超过 10 秒，或者热到了降速。把报告交给开发者。</string>
-    <string name="ocam_selftest_verdict_no_thermal">读不到这台手机的温控状态，不能算达标。把报告交给开发者。</string>
-    <string name="ocam_selftest_verdict_wrong">有照片没能还原、读不出水印，或者签名不对。把报告交给开发者。</string>
-    <string name="ocam_selftest_report_at">报告已经存在这个 App 自己的文件夹里：reports/%1$s</string>
-    <string name="ocam_selftest_saved">存好了</string>
-    <string name="ocam_selftest_not_saved">没存上</string>
+    <string name="ocam_selftest_result_check">Restore, read watermark, signature</string>
+    <string name="ocam_selftest_result_sign">Signing one photo</string>
+    <string name="ocam_selftest_result_sign_value">%1$d ms</string>
+    <string name="ocam_selftest_result_key1">First signing key (P-384)</string>
+    <string name="ocam_selftest_result_key2">Second signing key (ML-DSA-65)</string>
+    <string name="ocam_key_strongbox">In the separate security chip</string>
+    <string name="ocam_key_tee">In the processor’s secure area</string>
+    <string name="ocam_key_keystore">In the keystore, not in secure hardware</string>
+    <string name="ocam_key_wrapped">Software key, stored encrypted by a keystore key</string>
+    <string name="ocam_key_none">None: this phone does not support it</string>
+    <string name="ocam_key_unknown">Unknown</string>
+    <string name="ocam_selftest_result_check_ok">All %1$d correct</string>
+    <string name="ocam_selftest_result_check_bad">%2$d of %1$d wrong</string>
+    <string name="ocam_selftest_verdict_ok">Passed: one photo takes no more than 10 seconds and the phone did not slow down from heat.</string>
+    <string name="ocam_selftest_verdict_slow">Not passed: one photo takes more than 10 seconds, or the phone slowed down from heat. Give the report to the developer.</string>
+    <string name="ocam_selftest_verdict_no_thermal">The thermal status of this phone cannot be read, so this does not count as passed. Give the report to the developer.</string>
+    <string name="ocam_selftest_verdict_wrong">Some photos could not be restored, had an unreadable watermark, or a wrong signature. Give the report to the developer.</string>
+    <string name="ocam_selftest_report_at">The report is saved in this app’s own folder: reports/%1$s</string>
+    <string name="ocam_selftest_saved">Saved</string>
+    <string name="ocam_selftest_not_saved">Not saved</string>
     <string-array name="ocam_thermal">
-        <item>正常</item>
-        <item>轻微</item>
-        <item>中等</item>
-        <item>严重，已经降速</item>
-        <item>危急</item>
-        <item>紧急</item>
-        <item>要关机</item>
+        <item>Normal</item>
+        <item>Light</item>
+        <item>Moderate</item>
+        <item>Severe, already slowed down</item>
+        <item>Critical</item>
+        <item>Emergency</item>
+        <item>Shutting down</item>
     </string-array>
-    <string name="ocam_thermal_unknown">读不到</string>
-    <string name="ocam_work_channel">处理照片</string>
-    <string name="ocam_work_title">正在保护刚拍的照片</string>
+    <string name="ocam_thermal_unknown">Cannot be read</string>
+    <string name="ocam_work_channel">Processing photos</string>
+    <string name="ocam_work_title">Protecting the photo you just took</string>
+    <string name="ocam_unprotected_channel">Photos saved without protection</string>
+    <plurals name="ocam_unprotected_title">
+        <item quantity="one">A photo was saved without protection</item>
+        <item quantity="other">%d photos were saved without protection</item>
+    </plurals>
+    <plurals name="ocam_unprotected_text">
+        <item quantity="one">It is in your gallery as the camera shot it, with no signature and no watermark.</item>
+        <item quantity="other">They are in your gallery as the camera shot them, with no signature and no watermark.</item>
+    </plurals>
 </resources>

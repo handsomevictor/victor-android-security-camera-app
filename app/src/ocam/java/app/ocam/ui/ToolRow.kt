@@ -34,9 +34,32 @@ class ToolRow @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             for (t in tools) addView(ToolButton(context).also { b -> b.setOnClickListener { if (b.usable) onPick?.invoke(b.id) } }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         for ((i, t) in tools.withIndex()) (getChildAt(i) as ToolButton).show(t, t.id == selected)
+        val now = tools.map { it.name }
+        if (now != names) { names = now; labelSize = 0f; for (i in 0 until childCount) getChildAt(i).invalidate() }
     }
 
-    private class ToolButton(context: Context) : View(context) {
+    private var names: List<String> = emptyList()
+    private var labelSize = 0f
+    private var labelFor = 0
+    private val measure = Paint().apply { isFakeBoldText = true }
+
+    /**
+     * 一排的名字用同一个字号。跟着系统字体放大，最多到 1.5 倍（再大就顶到下面的快门了）；
+     * 最长的那个名字放不下自己的格子时，整排一起缩小，不会有的大有的小、互相顶在一起。
+     */
+    private fun labelSize(cell: Int): Float {
+        if (labelSize > 0f && labelFor == cell) return labelSize
+        val d = resources.displayMetrics.density
+        val base = minOf(12f * d * resources.configuration.fontScale, 18f * d)
+        measure.textSize = base
+        val widest = names.maxOfOrNull { measure.measureText(it) } ?: 0f
+        val room = cell - 6f * d
+        labelSize = if (widest > room && widest > 0f) base * room / widest else base
+        labelFor = cell
+        return labelSize
+    }
+
+    private inner class ToolButton(context: Context) : View(context) {
         var id = ""
         var usable = true
         private var icon: Drawable? = null
@@ -46,7 +69,7 @@ class ToolRow @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         private var lit = false
         private val d = resources.displayMetrics.density
         private val circle = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 12f * resources.displayMetrics.scaledDensity }
+        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
         private val press = Press(this)
 
         init { isClickable = true; isFocusable = true }
@@ -74,13 +97,8 @@ class ToolRow @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             }
             text.color = context.getColor(if (on) R.color.ocam_camera_jade else R.color.ocam_camera_text_secondary)
             text.isFakeBoldText = on
-            // 字放大以后（200%）不截断：放不下就缩到放得下
-            val max = width - 2f * d
-            val w = text.measureText(name)
-            val base = 12f * resources.displayMetrics.scaledDensity
-            text.textSize = if (w > max && w > 0f) base * max / w else base
+            text.textSize = labelSize(width)
             canvas.drawText(name, cx, 63f * d - (text.descent() + text.ascent()) / 2f, text)
-            text.textSize = base
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean { if (usable) press.touch(event); return super.onTouchEvent(event) }

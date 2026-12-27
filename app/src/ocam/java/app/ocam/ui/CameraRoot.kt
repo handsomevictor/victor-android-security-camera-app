@@ -1,5 +1,6 @@
 package app.ocam.ui
 
+import app.ocam.Busy
 import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -47,8 +48,8 @@ class CameraRoot @JvmOverloads constructor(context: Context, attrs: AttributeSet
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> touching = true
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; post { onTouchEnd?.invoke() } }
+            MotionEvent.ACTION_DOWN -> { touching = true; Busy.touching = true }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; Busy.touching = false; post { onTouchEnd?.invoke() } }
         }
         return super.dispatchTouchEvent(ev)
     }

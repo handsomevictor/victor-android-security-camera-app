@@ -3,6 +3,7 @@ package app.ocam
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import app.grapheneos.camera.CapturedItem
@@ -14,6 +15,10 @@ import app.grapheneos.camera.ui.activities.SecureMainActivity
 import app.ocam.pipeline.Engine
 import app.ocam.pipeline.Row
 import app.ocam.ui.Chrome
+import app.grapheneos.camera.BuildConfig
+import app.grapheneos.camera.ui.activities.MoreSettings
+import app.ocam.ui.MorePage
+import app.ocam.ui.WelcomeActivity
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -43,16 +48,40 @@ object Hooks {
         } catch (e: RuntimeException) { /* 列不出来就不列：照片还在暂存里，处理完会进相册 */ }
     }
 
+    /**
+     * 第一次打开时出不出用户须知。只有测试会把它关掉（androidTestOcam 的 TestSetup）：
+     * 上游自带的测试也是照“从桌面图标打开”的样子开相机的，不关的话每一条都会被须知挡住。
+     */
+    @JvmField @Volatile var welcome = true
+
     /** 进程启动时登记一次（从 StageProvider.onCreate，比上游的 App.onCreate 早）。 */
     fun install(context: Context) {
         val app = context.applicationContext as Application
+        if (BuildConfig.DEBUG) Strict.install()
+        Prefs.warm(app)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            // 第一次从桌面图标打开：先出用户须知（F19）。这个相机界面不往下走了，须知点完再重新打开一个
+            override fun onActivityPreCreated(a: Activity, state: Bundle?) {
+                try {
+                    if (welcome && state == null && WelcomeActivity.wanted(a, Prefs(a))) {
+                        a.startActivity(Intent(a, WelcomeActivity::class.java))
+                        a.finish()
+                        a.overridePendingTransition(0, 0)
+                    }
+                } catch (e: RuntimeException) { /* 须知出不来，相机照样能用；下次再出 */ }
+            }
             override fun onActivityCreated(a: Activity, state: Bundle?) { if (a is MainActivity) screens.add(a) }
-            override fun onActivityPostCreated(a: Activity, state: Bundle?) { if (a is MainActivity) try { Chrome.attach(a) } catch (e: RuntimeException) { /* 样子接不上，相机照样能用 */ } }
+            override fun onActivityPostCreated(a: Activity, state: Bundle?) {
+                if (a.isFinishing) return
+                try {
+                    if (a is MainActivity) Chrome.attach(a)
+                    if (a is MoreSettings) MorePage.attach(a)
+                } catch (e: RuntimeException) { /* 样子接不上，相机照样能用 */ }
+            }
             override fun onActivityDestroyed(a: Activity) { screens.remove(a) }
             override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) {}
-            override fun onActivityPaused(a: Activity) {}
+            override fun onActivityResumed(a: Activity) { if (a is MainActivity) MorePage.back(a) }
+            override fun onActivityPaused(a: Activity) { if (a is MainActivity) { Busy.touching = false; Busy.recording = false } }      // 离开相机：手指抬没抬、录像停没停，都不用再让路
             override fun onActivityStopped(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) {}
         })

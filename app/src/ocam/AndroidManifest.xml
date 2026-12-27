@@ -66,7 +66,22 @@
         <activity
             android:name="app.ocam.ui.SecurityActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:label="@string/ocam_tool_security"
+            android:theme="@style/Theme.Ocam.List" />
+
+        <!-- 钥匙页（F8 第 9 条）。不对外。 -->
+        <activity
+            android:name="app.ocam.ui.KeysActivity"
+            android:exported="false"
+            android:label="@string/ocam_keys"
+            android:theme="@style/Theme.Ocam.List" />
+
+        <!-- 第一次打开（F19）。不对外：只有从桌面图标打开相机时由我们自己带出来。不进“最近任务”，免得划回来又看到它。 -->
+        <activity
+            android:name="app.ocam.ui.WelcomeActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Ocam.List" />
 
         <!-- 自检页（F20）。不对外：正式版只能从 App 里进；调试版和试用版另有一个桌面图标（见 src/ocamDebug、src/ocamTrial）。 -->

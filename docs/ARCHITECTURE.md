@@ -1,6 +1,6 @@
 # 整体结构
 
-写给半年后的自己看。做到哪一步就写到哪一步：现在写到第 3 步“钥匙、签名、时间说明”。相机、图库、联网的部分做了再补。
+写给半年后的自己看。做到哪一步就写到哪一步：现在写到第 4 步“接进相机”（后台处理和界面）。图库、联网的部分做了再补。
 
 为什么这样设计、每个数字怎么来的，在 `PLAN.md` 第 5 节（A1 到 A9）。文件格式以 `tools/ocam_ref.py` 为准，这里只讲手机端的代码怎么摆。
 
@@ -35,11 +35,36 @@ app/src/ocam/
 │   │   ├── SoftPq.kt         软件的 ML-DSA-65（BouncyCastle）：验证，以及硬件不支持时的签名
 │   │   ├── Vault.kt          两把签名钥匙：生成、出生证明、存在哪里；包恢复密钥用的 AES 钥匙
 │   │   └── C2pa.kt           取时间（Clocks）、保护加签名的入口（Sealer）、签名和验证（C2pa）
+│   ├── pipeline/
+│   │   ├── Stage.kt          暂存目录：相机先把 JPEG 写到这里，一张照片一个编号、一份状态
+│   │   ├── StageProvider.kt  把暂存目录里的文件借给上游写（上游只认 content:// 地址）；进程启动时第一个被叫到
+│   │   ├── Pipeline.kt       一张照片走的几步：暂存、保护加签名、进相册、记索引、清掉暂存；每一步都能在被杀以后接着做
+│   │   ├── PhotoMaker.kt     照设置把一张 JPEG 做成成品；做不成时按 PLAN.md F2 的表退一步
+│   │   ├── Fields.kt         写进锁盒的那几项信息从哪里来
+│   │   ├── MediaAlbum.kt     把成品放进系统相册
+│   │   ├── SealService.kt    处理时的前台服务（很短的那一种）
+│   │   └── Engine.kt         把上面这些和真的钥匙、相册、索引接起来；一条后台线程，一次一张
+│   ├── library/SqlIndex.kt   索引：每张照片一行（名字、哈希、编号、保护成什么样）
+│   ├── Hooks.kt              上游叫我们的地方（接口 1、5），和进程启动时登记的那些事
+│   ├── Prefs.kt              我们自己的设置（“安全”页的开关、须知点没点过）
+│   ├── Busy.kt               界面现在忙不忙：手指在屏幕上、刚按过快门、正在录像时，后台处理先让一让
+│   ├── Notices.kt            系统通知：照片没保护成功
+│   ├── Strict.kt             调试版里盯着主线程：我们的代码在主线程上碰磁盘就崩溃
 │   └── ui/
+│       ├── Chrome.kt         拍照界面的样子和手势：读上游的状态来画，改设置就去拨上游面板里的控件
+│       ├── CameraRoot.kt、Motion.kt、ToolRow.kt、Chips.kt、OptionRow.kt、ThumbBadge.kt、Still.kt、PreviewMask.kt、ScanFrame.kt  拍照界面的零件
+│       ├── ListPage.kt       列表页的搭法：卡片、行、开关、三选一
+│       ├── SecurityActivity.kt  “安全”页
+│       ├── WelcomeActivity.kt   第一次打开：用户须知、关于你
+│       ├── KeysActivity.kt   钥匙页：指纹、恢复密钥
+│       ├── MorePage.kt       “设置”页里我们加的那一组（页面本身是上游的 MoreSettings）
 │       ├── SelfTest.kt       自检的逻辑，不依赖安卓，电脑上能测
 │       └── SelfTestActivity.kt  自检页
+├── baselineProfiles/         App 一打开就要用的类和方法的清单，打包时编进安装包，第一次打开就快（`tools/baseline.py` 导出的，不手写）
 └── res/、AndroidManifest.xml  颜色、文字、布局；清单里去掉了库带进来的联网权限
 ```
+
+界面的做法：上游的 Kotlin 不动，布局用同名文件盖过去（`res/layout/activity_main.xml`、`more_settings.xml`，上游的每个控件 id 和类型都留着）。上游的每个设置在新界面的哪里，见 `docs/SETTINGS.md`。
 
 试用版和调试版多一个桌面图标“Original 自检”，在 `app/src/ocamTrial/`、`app/src/ocamDebug/`。正式版没有。
 
@@ -172,6 +197,8 @@ flowchart TD
 
 现在安装包没有联网权限。ONNX Runtime 的安卓包自己带了联网权限和上报组件，在清单里去掉了。第 7 步才会加回联网权限，那时能建立连接的代码只有 `app/ocam/net/Net.kt`。
 
+有三样东西看着这件事（F7-3）：模拟器上查安装包没有联网权限（`PermissionsTest`）；电脑上按字面查我们的源码里没有能建立连接的写法（`NoNetworkCodeTest`，以后只许 `Net.kt` 有）；把功能走一遍的模拟器测试都挂着 `NoTraffic`，每条测试从头到尾这个 App 发出去的字节数没变。“安全”页和须知页上的两个联网开关现在只是存下来。
+
 ## 测试怎么对应
 
 | 在哪跑 | 怎么跑 | 管什么 |
@@ -179,6 +206,8 @@ flowchart TD
 | 电脑 | `./gradlew testOcamDebugUnitTest`，`app/src/testOcam/` | 全部逻辑和同一份 C++；随机测试；和 `tools/vectors.json`、`testdata/golden/` 对答案；Wycheproof |
 | 电脑 | `python3 tools/mutate_kt.py` | 把代码故意改坏，看测试会不会红 |
 | 模拟器 | `python3 tools/emu.py test …`，`app/src/androidTestOcam/` | 手机的处理器和加密库上再对一遍；自检页；清单里的权限和组件；裁剪定位；钥匙、签名、时间说明 |
+| 模拟器 | `uv run tools/kill_test.py` | 处理到一半强杀、切走、锁屏、断电重启：一张不少、一张不多 |
+| 模拟器 | `uv run tools/baseline.py`、`uv run tools/baseline.py check` | 导出 Baseline Profile；查仓库里那一份里的类还在不在 |
 | 电脑 | `uv run tools/golden.py check 文件夹` | 模拟器写出来的成品，参考代码能还原、能读 |
 | 电脑 | `uv run tools/signcheck.py 文件夹` | 模拟器签的照片，参考代码和 c2patool 都验得过；六处各改 1 位都验不过；别人的钥匙签的、去掉第二签名的都认得出 |
 | 手机 | 自检页 | 真机上的速度、发热、内存 |

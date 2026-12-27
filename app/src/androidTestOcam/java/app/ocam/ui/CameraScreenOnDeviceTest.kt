@@ -26,6 +26,7 @@ import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
 import app.grapheneos.camera.ScreenAwakeRule
+import app.ocam.NoMainThreadWork
 import app.grapheneos.camera.awaitOutputSettled
 import app.grapheneos.camera.awaitRecordingStarted
 import app.grapheneos.camera.recordASecond
@@ -57,6 +58,7 @@ class CameraScreenOnDeviceTest {
     @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     @get:Rule val screenAwake = ScreenAwakeRule()
+    @get:Rule val noMainThreadWork = NoMainThreadWork()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app: Context = instrumentation.targetContext
@@ -413,11 +415,26 @@ class CameraScreenOnDeviceTest {
     // ---------- F25-2、F25-3：手势和动画 ----------
 
     /** 每一帧记一笔：手指在哪、工具排开了多少、几样东西的位置、根视图量了几次。 */
+    private companion object {
+        /** 手指每一步的时间。 */
+        const val STEP_MS = 16.667f
+        /** 一步说“还没到时候，下一帧再问我”。 */
+        const val NOT_YET = Float.NEGATIVE_INFINITY
+    }
+
     private class Frame(val t: Long, val finger: Float, val shown: Float, val y: FloatArray, val measures: Int)
 
     /**
      * 在主线程上一帧一帧地做 [steps]：每一帧先做这一帧的动作（发触摸、点按钮），画完以后记一笔。
      * 动作做完以后接着记，直到都停下来。返回每一帧的记录。
+     */
+    /** 上一次 [play] 里最长的一帧隔了多少毫秒。电脑忙的时候模拟器会掉帧，断言失败时先看这个数。 */
+    private var worstGap = 0L
+
+    /**
+     * 一帧做一步，每一帧记下工具排开了多少。一步返回手指的位置（没有手指就返回 null）；
+     * 返回 [NOT_YET] 表示“还没到时候，下一帧再问我”（比如等动画走到一半再点），最多问 240 帧。
+     * 每一帧的时刻用真的时间：弹簧也是照真的时间走的，这样“这一帧走了多远”才能和“这一帧有多长”对上。
      */
     private fun play(scenario: ActivityScenario<MainActivity>, steps: List<(MainActivity) -> Float?>): List<Frame> {
         val frames = ArrayList<Frame>()
@@ -430,11 +447,15 @@ class CameraScreenOnDeviceTest {
             var i = 0
             var finger = Float.NaN
             var quiet = 0
+            var asked = 0
             Choreographer.getInstance().postFrameCallback(object : Choreographer.FrameCallback {
                 override fun doFrame(nanos: Long) {
                     try {
-                        if (i < steps.size) { steps[i](a)?.let { finger = it }; i++ }
-                        frames.add(Frame(nanos / 1_000_000, finger, chrome.shown, FloatArray(watched.size) { watched[it].translationY }, root.measures))
+                        if (i < steps.size) {
+                            val r = steps[i](a)
+                            if (r == NOT_YET && ++asked < 240) { /* 下一帧再问 */ } else { asked = 0; i++; if (r != null && r != NOT_YET) finger = r }
+                        }
+                        frames.add(Frame(SystemClock.uptimeMillis(), finger, chrome.shown, FloatArray(watched.size) { watched[it].translationY }, root.measures))
                         quiet = if (i >= steps.size && !chrome.moving) quiet + 1 else 0
                         if (quiet >= 3 || frames.size > 2_000) done.countDown() else Choreographer.getInstance().postFrameCallback(this)
                     } catch (t: Throwable) { error = t; done.countDown() }
@@ -442,22 +463,32 @@ class CameraScreenOnDeviceTest {
             })
         }
         assertTrue("动画 60 秒还没停", done.await(60, TimeUnit.SECONDS))
+        worstGap = (1 until frames.size).maxOfOrNull { frames[it].t - frames[it - 1].t } ?: 0
         error?.let { throw it }
         return frames
     }
 
+    /** 等工具排开到 [range] 里面再往下做（动画走到一半的时候）。 */
+    private fun whenShown(range: ClosedFloatingPointRange<Float>): List<(MainActivity) -> Float?> = listOf({ a -> if (Chrome.of(a)!!.shown in range) null else NOT_YET })
+
+    /** 出错时把现场写进报告：每一帧是第几毫秒、手指在哪、工具排开了多少。 */
+    private fun trace(frames: List<Frame>): String = frames.take(40).joinToString(" ") { "%d:%.0f:%.2f".format(it.t - frames[0].t, it.finger, it.shown) }
+
+    /**
+     * 一根手指。它的时间照“每一步 16.7 毫秒”走，不跟真的时间：电脑一忙帧就不匀，照真的时间算，
+     * 匀速划的手指就成了走走停停（最后一下和抬手隔了 40 毫秒以上，系统还会当它先停住了），那就不是要测的手势了。
+     */
     private class Touch(val root: View, val x: Float) {
         private var down = 0L
+        private var steps = 0
         fun send(action: Int, y: Float): Float {
-            val now = SystemClock.uptimeMillis()
-            if (action == MotionEvent.ACTION_DOWN) down = now
-            val e = MotionEvent.obtain(down, now, action, x, y, 0)
+            if (action == MotionEvent.ACTION_DOWN) { down = SystemClock.uptimeMillis(); steps = 0 } else steps++
+            val e = MotionEvent.obtain(down, down + (steps * STEP_MS).toLong(), action, x, y, 0)
             root.dispatchTouchEvent(e); e.recycle()
             return y
         }
     }
 
-    /** 一次滑动：按下、每一帧走 [perFrame]（往上是负的）、松手。 */
     private fun swipe(parts: List<Pair<Int, Float>>, startY: (MainActivity) -> Float): List<(MainActivity) -> Float?> {
         val steps = ArrayList<(MainActivity) -> Float?>()
         var touch: Touch? = null
@@ -488,12 +519,12 @@ class CameraScreenOnDeviceTest {
             val a = frames[k - 1]; val b = frames[k]
             val dt = (b.t - a.t).coerceAtLeast(1)
             val moved = if (a.finger.isNaN() || b.finger.isNaN()) 0f else abs(b.finger - a.finger)
-            if (moved > 0f) carried = moved / dt
+            if (moved > 0f) carried = moved / STEP_MS                     // 手指的时间是照设定走的
+            val slack = 24f * d * max(1f, dt / STEP_MS)                   // 一帧 24 dp；这一帧拖长了，照比例放宽
             for (i in a.y.indices) {
                 val jump = abs(b.y[i] - a.y[i])
-                assertTrue("$what：第 $k 帧，第 $i 样东西跳了 ${jump / d} dp，手指只走了 ${moved / d} dp", jump <= moved + 24f * d)
+                assertTrue("$what：第 $k 帧（$dt 毫秒），第 $i 样东西跳了 ${jump / d} dp，手指只走了 ${moved / d} dp", jump <= moved + slack)
             }
-            val slack = 24f * d * max(1f, dt / 16.7f)
             val progress = abs(b.shown - a.shown) * travel
             assertTrue("$what：第 $k 帧（${dt} 毫秒），工具排一下走了 ${progress / d} dp，手指走了 ${moved / d} dp", progress <= moved + slack + carried * dt * 1.5f)
         }
@@ -502,12 +533,28 @@ class CameraScreenOnDeviceTest {
     @Test fun gestures_canBeReversedAndInterrupted_withoutJumps_andTapsAlwaysWork() {
         launch().use { scenario ->
             mode(scenario, CameraMode.CAMERA)
+            // 电脑忙的时候模拟器会掉帧。帧是匀的还不对，就是真的不对；帧不匀又不对，量的条件不成立，收好重来，最多 6 次
+            val stalls = ArrayList<String>()
+            while (true) {
+                try { gestures(scenario); break } catch (e: AssertionError) {
+                    if (worstGap <= 36) throw e
+                    stalls.add("有一帧隔了 $worstGap 毫秒，这时：${e.message?.take(160)}")
+                    if (stalls.size >= 6) throw AssertionError("模拟器一直在掉帧，录了 6 次都没过，这一条量不了（电脑上是不是有别的重活在跑）：$stalls", e)
+                    tools(scenario, false)
+                    SystemClock.sleep(2_000)
+                }
+            }
+        }
+    }
+
+    private fun gestures(scenario: ActivityScenario<MainActivity>) {
+        run {
 
             // 上滑到一半，反方向划回去：跟着手指走，最后是收起的
             var frames = play(scenario, swipe(listOf(1 to -6f, 8 to -11f, 10 to 14f)) { middleOfPreview(it) })
             assertNoJumps("上滑到一半往回划", frames)
             assertTrue("上滑的时候工具排跟着出来了", frames.maxOf { it.shown } > 0.4f)
-            assertEquals("划回去以后是收起的", 0f, frames.last().shown, 0f)
+            assertEquals("划回去以后是收起的（${trace(frames)}）", 0f, frames.last().shown, 0f)
             // 跟手：手指每一帧走 11 dp，工具排也是一比一（150 dp 全开），超过 8 dp 才开始
             val firstMoving = frames.indexOfFirst { it.shown > 0f }
             assertEquals("第 0 帧按下，第 1 帧只走了 6 dp（不到 8 dp，不动），第 2 帧才开始", 2, firstMoving)
@@ -517,7 +564,7 @@ class CameraScreenOnDeviceTest {
             // 上滑以后松手：打开。动画没走完就点别的工具：马上有反应，动画接着走完
             var pickedAtTap: String? = null
             var shownAtTap = 0f
-            frames = play(scenario, swipe(listOf(6 to -12f)) { middleOfPreview(it) } + wait(2) + listOf<(MainActivity) -> Float?>({ a ->
+            frames = play(scenario, swipe(listOf(6 to -12f)) { middleOfPreview(it) } + whenShown(0.55f..0.97f) + listOf<(MainActivity) -> Float?>({ a ->
                 shownAtTap = Chrome.of(a)!!.shown
                 toolButton(a, R.string.ocam_tool_grid).performClick()
                 pickedAtTap = Chrome.of(a)!!.picked
@@ -526,11 +573,11 @@ class CameraScreenOnDeviceTest {
             assertNoJumps("上滑松手、中途点工具", frames)
             assertTrue("点的时候动画还没走完（开了 $shownAtTap）", shownAtTap > 0f && shownAtTap < 1f)
             assertEquals("动画中点工具，马上选中", Chrome.GRID, pickedAtTap)
-            assertEquals("动画接着走到全开", 1f, frames.last().shown, 0f)
+            assertEquals("动画接着走到全开（${trace(frames)}）", 1f, frames.last().shown, 0f)
 
             // 正在收起时又点右上角：从现在的位置往回走，不等它收完
             var atSecondTap = 0f
-            frames = play(scenario, listOf<(MainActivity) -> Float?>({ a -> a.findViewById<View>(R.id.ocam_tools).performClick(); null }) + wait(4) + listOf({ a ->
+            frames = play(scenario, listOf<(MainActivity) -> Float?>({ a -> a.findViewById<View>(R.id.ocam_tools).performClick(); null }) + whenShown(0.15f..0.85f) + listOf({ a ->
                 atSecondTap = Chrome.of(a)!!.shown
                 a.findViewById<View>(R.id.ocam_tools).performClick(); null
             }))
@@ -540,7 +587,7 @@ class CameraScreenOnDeviceTest {
 
             // 动画中按住：停在手指下面，接着跟手，不跳回头
             var grabbedAt = 0f
-            frames = play(scenario, listOf<(MainActivity) -> Float?>({ a -> a.findViewById<View>(R.id.ocam_tools).performClick(); null }) + wait(3)
+            frames = play(scenario, listOf<(MainActivity) -> Float?>({ a -> a.findViewById<View>(R.id.ocam_tools).performClick(); null }) + whenShown(0.25f..0.9f)
                 + listOf<(MainActivity) -> Float?>({ a -> grabbedAt = Chrome.of(a)!!.shown; null }) + swipe(listOf(6 to 12f)) { middleOfPreview(it) })
             assertNoJumps("收起的动画中按住往下拉", frames)
             assertTrue("按住的时候正在收（$grabbedAt）", grabbedAt > 0f && grabbedAt < 1f)
@@ -606,6 +653,14 @@ class CameraScreenOnDeviceTest {
             waitUntil(scenario, "换模式以后工具排收起") { val c = Chrome.of(it)!!; !c.moving && c.shown == 0f }
             scenario.onActivity { a -> assertEquals("模式条回来了", 1f, a.tabLayout.alpha, 0f) }
 
+            // 上游认出“在画面上往下滑”时，点的是它的设置按钮。我们这里下滑只管收起：收着的时候点它，不会反过来打开
+            scenario.onActivity { it.settingsIcon.performClick() }
+            still(scenario)
+            scenario.onActivity { a -> assertEquals("收着的时候下滑：还是收着", 0f, Chrome.of(a)!!.shown, 0f); assertFalse(Chrome.of(a)!!.opening) }
+            tools(scenario, true)
+            scenario.onActivity { it.settingsIcon.performClick() }
+            waitUntil(scenario, "开着的时候下滑：收起") { val c = Chrome.of(it)!!; !c.moving && c.shown == 0f }
+
             tools(scenario, true)
             scenario.onActivity { it.captureButton.performClick() }
             awaitRecordingStarted(scenario)
@@ -613,6 +668,8 @@ class CameraScreenOnDeviceTest {
                 waitUntil(scenario, "开始录像以后工具排收起") { val c = Chrome.of(it)!!; c.refresh(); !c.moving && c.shown == 0f }
                 scenario.onActivity { a ->
                     assertEquals("录像时右上角让给静音按钮", View.INVISIBLE, a.findViewById<View>(R.id.ocam_tools).visibility)
+                    assertEquals(View.VISIBLE, a.muteToggle.visibility)
+                    assertEquals("静音按钮没有上游那个大红的底", android.graphics.Color.TRANSPARENT, a.muteToggle.backgroundTintList?.defaultColor)
                     a.findViewById<View>(R.id.ocam_tools).performClick()
                     a.settingsIcon.performClick()
                 }
@@ -630,8 +687,40 @@ class CameraScreenOnDeviceTest {
                 assertEquals("扫码时没有闪光灯按钮", View.INVISIBLE, a.findViewById<View>(R.id.ocam_flash).visibility)
                 assertEquals("扫码时没有变焦那一行", View.INVISIBLE, a.findViewById<View>(R.id.ocam_float).visibility)
             }
+            // 扫码的样子照 design/04：中间一个框、一句提示，右边“全部条码”。上游只认框里的码，所以我们的框得和它认的范围一样
+            waitUntil(scenario, "上游量出了框的大小（它那一层不显示，但识别时要问它）") { it.qrOverlay.size > 0f }
+            var all = false
+            scenario.onActivity { a ->
+                val frame = a.findViewById<ScanFrame>(R.id.ocam_scan_frame)
+                assertEquals("扫码时有取景框", View.VISIBLE, frame.visibility)
+                assertEquals("读屏念那句提示", a.getString(R.string.ocam_scan_hint), frame.contentDescription.toString())
+                assertEquals("我们的框和上游认的范围一样大", a.qrOverlay.size, frame.box.width(), 1f)
+                assertEquals("框是方的", frame.box.width(), frame.box.height(), 0.5f)
+                assertEquals("框在画面正中", frame.width / 2f, frame.box.centerX(), 1f)
+                assertEquals(frame.height / 2f, frame.box.centerY(), 1f)
+                assertEquals("上游压暗的那一层不显示", 0f, a.qrOverlay.alpha, 0f)
+                val label = a.findViewById<TextView>(R.id.ocam_scan_all)
+                assertEquals("右边的按钮写着“全部条码”", View.VISIBLE, label.visibility)
+                assertEquals(a.getString(R.string.ocam_scan_all), label.text.toString())
+                all = a.camConfig.scanAllCodes
+                assertEquals("按钮亮不亮跟着设置走", all, label.isSelected)
+                assertEquals("没开“全部条码”时，上游的格式开关显示着", if (all) View.GONE else View.VISIBLE, a.qrScanToggles.visibility)
+                assertEquals("格式开关显示着的时候，它们底下垫一条暗的，白字才看得清", !all, frame.shade)
+            }
+            for (want in listOf(!all, all)) {                                 // 点一下换过去，再点一下换回来
+                scenario.onActivity { it.flipCameraCircle.performClick() }
+                waitUntil(scenario, "“全部条码”换成 $want，按钮跟着变") { a -> Chrome.of(a)!!.refresh(); a.camConfig.scanAllCodes == want && a.findViewById<View>(R.id.ocam_scan_all).isSelected == want }
+                scenario.onActivity { a ->
+                    assertEquals(if (want) View.GONE else View.VISIBLE, a.qrScanToggles.visibility)
+                    assertEquals(!want, a.findViewById<ScanFrame>(R.id.ocam_scan_frame).shade)
+                }
+            }
             mode(scenario, CameraMode.CAMERA)
-            scenario.onActivity { a -> assertEquals(View.VISIBLE, a.findViewById<View>(R.id.ocam_tools).visibility) }
+            scenario.onActivity { a ->
+                assertEquals(View.VISIBLE, a.findViewById<View>(R.id.ocam_tools).visibility)
+                assertEquals("离开扫码，框和“全部条码”都收起来", View.INVISIBLE, a.findViewById<View>(R.id.ocam_scan_frame).visibility)
+                assertEquals(View.INVISIBLE, a.findViewById<View>(R.id.ocam_scan_all).visibility)
+            }
         }
     }
 }

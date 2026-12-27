@@ -6,18 +6,29 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.location.Location
+import android.location.LocationManager
+import android.location.provider.ProviderProperties
 import android.net.Uri
+import android.os.SystemClock
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
 import android.provider.MediaStore
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import app.grapheneos.camera.App
 import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.ImmediateTunePlayer
 import app.grapheneos.camera.ScreenAwakeRule
+import app.ocam.NoMainThreadWork
 import app.grapheneos.camera.awaitConfirmScreen
 import app.grapheneos.camera.awaitModeTabs
 import app.grapheneos.camera.awaitOutputSettled
@@ -55,6 +66,7 @@ import org.junit.runner.RunWith
 class CaptureOnDeviceTest {
     @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
     @get:Rule val screenAwake = ScreenAwakeRule()
+    @get:Rule val noMainThreadWork = NoMainThreadWork()
 
     private val app: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val resolver: ContentResolver = app.contentResolver
@@ -123,7 +135,12 @@ class CaptureOnDeviceTest {
         val before = photos()
         engine.paused = true                                            // 先不处理：看得见“拍完了、还没进相册”的那一刻
         scenario.onActivity(press)
-        waitUntil(scenario, "$how：照片进了暂存", 30_000) { engine.stage.ready().size == 1 }
+        // 这一句要读磁盘，不能放进上游的 waitUntil（它在主线程上问）：在测试自己的线程上等
+        val deadline = SystemClock.uptimeMillis() + 30_000
+        while (engine.stage.ready().size != 1) {
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("$how：照片进了暂存：等了 30 秒还没有（暂存里 ${engine.stage.all()}）")
+            SystemClock.sleep(30)
+        }
         val id = engine.stage.ready().single()
         val name = "IMG_$id.jpg"
         waitUntil(scenario, "$how：缩略图指着暂存里的这一张", 30_000) { it.camConfig.lastCapturedItem?.uri == Engine.uri(app, id) }
@@ -156,6 +173,29 @@ class CaptureOnDeviceTest {
     private fun <A : MainActivity> ready(scenario: ActivityScenario<A>) {
         awaitModeTabs(scenario)
         waitUntil(scenario, "快门能按", 30_000) { it.captureButton.isShown && it.captureButton.isEnabled && it.camConfig.imageCapture != null }
+    }
+
+    private val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+    /** 在模拟器上跑一句命令行（以 shell 的身份），返回它打印的。 */
+    private fun sh(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+
+    /** 锁盒里“位置”那一项的原文：一段 JSON；关掉了或者拍的时候没有位置，是 null 这四个字母。 */
+    private fun placeOf(row: Row): String {
+        val bytes = resolver.openInputStream(Uri.parse(row.uri))!!.use { it.readBytes() }
+        return Keychain.ring(app).open(Segments.get(Segments.stripC2pa(bytes)))!!.opened.box.getValue("place").value
+    }
+
+    private fun texts(v: View): List<String> = when (v) {
+        is TextView -> listOf(v.text.toString())
+        is ViewGroup -> (0 until v.childCount).flatMap { texts(v.getChildAt(it)) }
+        else -> emptyList()
+    }
+
+    /** 界面底下那条提示（上游的 Snackbar）现在写着什么；没显示是 null。上游把它收在自己手里，只能从界面上找。 */
+    private fun message(a: Activity): String? {
+        fun find(v: View): View? = if (v.javaClass.name.contains("Snackbar")) v else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        return find(a.window.decorView)?.takeIf { it.isShown }?.let { bar -> texts(bar).firstOrNull { it.isNotBlank() } }
     }
 
     private fun pressVolumeDown(activity: MainActivity) {
@@ -243,6 +283,142 @@ class CaptureOnDeviceTest {
         }
     }
 
+    /**
+     * F2-4：真的把盘占满。在模拟器的数据盘上占一个大文件，只给 App 剩几百 KB，按快门：App 不崩；
+     * 照片要么留在相册里、索引里记“未保护”，要么界面上明说没存上。腾出地方以后，下一张照常保护。
+     * 占位的文件万一没删掉（测试中途被杀），[app.ocam.TestSetup] 在下一轮开始时会删。
+     */
+    @Test fun whenTheDiskIsReallyFull_theAppSurvives_andThePhotoIsKeptUnprotectedOrTheUserIsTold() {
+        sh("rm -f $FILL")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ready(scenario)
+            val free = StatFs(app.filesDir.path).availableBytes
+            val leave = 300L shl 10
+            assumeTrue("盘上本来就没地方了", free > 64L shl 20)
+            var told: String? = null
+            var photos: Map<String, Uri> = emptyMap()
+            var left = 0L
+            try {
+                sh("fallocate -l ${free - leave} $FILL")
+                left = StatFs(app.filesDir.path).availableBytes
+                assertTrue("盘没占满：还剩 ${left shr 10} KB", left < 2L shl 20)
+                var before: Uri? = null
+                waitUntil(scenario, "按快门之前界面上没有别的提示", 20_000) { message(it) == null }
+                scenario.onActivity { before = it.camConfig.lastCapturedItem?.uri; it.captureButton.performClick() }
+                // 等一个结果：相册里多了一张，或者界面上出了提示
+                val deadline = SystemClock.uptimeMillis() + 40_000
+                while (true) {
+                    var saved = false
+                    scenario.onActivity { a ->
+                        saved = a.camConfig.lastCapturedItem?.uri.let { u -> u != null && u != before }
+                        told = message(a)
+                    }
+                    if (saved || told != null) break
+                    assertTrue("盘满了按快门，40 秒里既没有照片也没有提示", SystemClock.uptimeMillis() < deadline)
+                    SystemClock.sleep(200)
+                }
+                SystemClock.sleep(1_500)                                // 存不上的提示和照片可能一前一后到
+                scenario.onActivity { a ->
+                    assertFalse("App 还开着", a.isFinishing || a.isDestroyed)
+                    if (told == null) told = message(a)
+                }
+                assertEquals("盘满的时候不进暂存", emptyList<String>(), engine.stage.all())
+                photos = added().filterKeys { it.endsWith(".jpg") }
+            } finally {
+                sh("rm -f $FILL")
+            }
+            assertTrue("占位的文件删掉了", StatFs(app.filesDir.path).availableBytes > 32L shl 20)
+            assertTrue("同一张不会存两份：${photos.keys}", photos.size <= 1)
+            // 两种结果都算对，记一笔这次是哪一种（给看日志的人）
+            android.util.Log.i("ocam-test", "disk full: left ${left shr 10} KB, photos kept ${photos.size}, index row ${photos.keys.firstOrNull()?.let { engine.index.get(it)?.error }}, message shown ${told != null}")
+            if (photos.isEmpty()) {
+                assertNotNull("照片没存上，界面上要明说（盘上只剩 ${left shr 10} KB）", told)
+            } else {
+                // 留下来了：是上游直接存的原图，不带签名和锁盒；索引那一行当时写得进去的话，记的是“未保护、空间”
+                val (name, uri) = photos.entries.single()
+                val size = resolver.openFileDescriptor(uri, "r")!!.use { it.statSize }
+                if (size > 0) {
+                    val bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
+                    assertFalse("不带签名", Segments.walk(bytes).any { it.marker == 0xEB })
+                    assertEquals("不带锁盒", 0, Segments.get(bytes).size)
+                } else assertNotNull("相册里那一张是空的，界面上要明说没存上", told)
+                engine.index.get(name)?.let { row -> assertEquals(Kept.UNPROTECTED, row.kept); assertFalse(row.signed); assertEquals("space", row.error) }
+            }
+            // 腾出地方以后，下一张照常保护
+            ready(scenario)
+            shootAndCheck(scenario, "腾出地方以后") { it.captureButton.performClick() }
+        }
+    }
+
+    /**
+     * F4-3：系统真的给一个模拟位置（测试用的定位来源，系统自己给它打上“模拟”的记号），打开“位置”按快门：
+     * 锁盒里记的经纬度、精度、海拔都对，并且写着是模拟的。
+     * 然后把手机的定位开关关掉（相机里的“位置”还开着），再拍一张：照片照常保护，锁盒里没有位置，不拿上一次的位置充数。
+     * 收回位置权限这一种没法在这里测：系统会把 App 的进程杀掉，测试也跟着没了。上游在没有权限时自己把“位置”关掉，
+     * 到我们这里和“没开位置”是同一条路，别的真按快门的测试走的就是它。
+     */
+    @Test fun aMockLocationFromTheSystem_isRecordedAsMock_andWithNoLocationThePhotoIsStillProtected() {
+        val manager = app.getSystemService(LocationManager::class.java)
+        val provider = if (manager.hasProvider(LocationManager.FUSED_PROVIDER)) LocationManager.FUSED_PROVIDER else LocationManager.GPS_PROVIDER   // 上游听的就是这一个
+        val pkg = app.packageName
+        val wasOn = manager.isLocationEnabled
+        for (p in listOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)) ui.grantRuntimePermission(pkg, p)
+        sh("cmd location set-location-enabled true")
+        sh("appops set $pkg MOCK_LOCATION allow")
+        // 一个一眼看得出是编的位置
+        fun push() = manager.setTestProviderLocation(provider, Location(provider).apply {
+            latitude = 10.5; longitude = 20.25; accuracy = 4.5f; altitude = 321.0
+            time = System.currentTimeMillis(); elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        })
+        val upstream = app.applicationContext as App
+        manager.addTestProvider(provider, ProviderProperties.Builder().setAccuracy(ProviderProperties.ACCURACY_FINE).setPowerUsage(ProviderProperties.POWER_USAGE_LOW).build())
+        try {
+            manager.setTestProviderEnabled(provider, true)
+            push()
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                try {
+                    ready(scenario)
+                    scenario.onActivity { if (!it.camConfig.requireLocation) it.settingsDialog.locToggle.performClick() }
+                    waitUntil(scenario, "“位置”打开了") { it.camConfig.requireLocation }
+                    var deadline = SystemClock.uptimeMillis() + 30_000
+                    while (true) {
+                        push()
+                        var got: Location? = null
+                        scenario.onActivity { got = upstream.getLocation() }
+                        if (got?.latitude == 10.5 && got?.isMock == true) break
+                        assertTrue("等了 30 秒，上游还没拿到模拟位置（手里是 ${got?.provider}）", SystemClock.uptimeMillis() < deadline)
+                        SystemClock.sleep(500)
+                    }
+                    val row = shootAndCheck(scenario, "模拟位置") { it.captureButton.performClick() }
+                    JSONObject(placeOf(row)).let {
+                        assertEquals(10.5, it.getDouble("lat"), 1e-9); assertEquals(20.25, it.getDouble("lon"), 1e-9)
+                        assertEquals(4.5, it.getDouble("accuracy_m"), 1e-6); assertEquals(321.0, it.getDouble("altitude_m"), 1e-9)
+                        assertEquals(provider, it.getString("provider"))
+                        assertTrue("系统说这是模拟位置，锁盒里要照实记下来", it.getBoolean("mock"))
+                    }
+
+                    // 手机的定位开关关掉
+                    sh("cmd location set-location-enabled false")
+                    // 开关一拨，App 这边马上读得到“关了”，系统里面要晚一点才把手里的位置清掉：等到它真的不给了
+                    waitUntil(scenario, "定位关掉了，系统手里的位置也清了") { !manager.isLocationEnabled && manager.getLastKnownLocation(provider) == null }
+                    scenario.onActivity { upstream.disableLocationFetching(); upstream.requestLocationUpdates(true) }
+                    deadline = SystemClock.uptimeMillis() + 3_000
+                    while (SystemClock.uptimeMillis() < deadline) { runCatching { push() }; SystemClock.sleep(500) }
+                    scenario.onActivity { assertNull("定位关了，上游手里不该还有位置", upstream.getLocation()) }
+                    ready(scenario)
+                    val second = shootAndCheck(scenario, "定位关着") { it.captureButton.performClick() }
+                    assertEquals("没有位置就不记位置，不编一个", "null", placeOf(second))
+                } finally {
+                    scenario.onActivity { if (it.camConfig.requireLocation) it.settingsDialog.locToggle.performClick() }
+                }
+            }
+        } finally {
+            sh("cmd location set-location-enabled $wasOn")
+            runCatching { manager.removeTestProvider(provider) }
+            sh("appops set $pkg MOCK_LOCATION default")
+        }
+    }
+
     /** F1-3：别的 App 调相机拍照，照上游的做法原样返回：不进暂存，不进相册，不记索引。 */
     @Test fun captureForAnotherApp_isReturnedAsUpstreamDoes_andNotProtected() {
         val intent = Intent(app, CaptureActivity::class.java).setAction(MediaStore.ACTION_IMAGE_CAPTURE)
@@ -262,5 +438,10 @@ class CaptureOnDeviceTest {
         assertEquals("不该进相册", emptySet<String>(), added().keys)
         assertEquals("不该记索引", rowsBefore, engine.index.all().map { it.name }.toSet())
         assertFalse(engine.paused)
+    }
+
+    private companion object {
+        /** 占满盘用的文件。和 [app.ocam.TestSetup] 里删的是同一个。 */
+        const val FILL = "/data/local/tmp/ocam-fill.bin"
     }
 }

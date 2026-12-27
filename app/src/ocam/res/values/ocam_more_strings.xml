@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- “设置”页的文字。中文在 values-zh-rCN/。 -->
+<resources>
+    <string name="ocam_more_title">Settings</string>
+    <string name="ocam_more_general">General</string>
+    <string name="ocam_more_level">Level hints</string>
+    <string name="ocam_more_level_sub">Now and then, shows a hint when the phone is level or pointing straight down</string>
+    <string name="ocam_more_sounds">Camera sounds</string>
+    <string name="ocam_more_sounds_sub">Shutter sound and other cues</string>
+    <string name="ocam_more_photo">Photos</string>
+    <string name="ocam_more_zsl">Zero shutter lag</string>
+    <string name="ocam_more_zsl_sub">Captures faster and does not wait for focus. Unreliable on some phones.</string>
+    <string name="ocam_more_mirror_photo">Save photos as previewed</string>
+    <string name="ocam_more_mirror_photo_sub">Front camera photos stay mirrored, the way they look on screen</string>
+    <string name="ocam_more_quality">Photo quality</string>
+    <string name="ocam_more_quality_sub">JPEG quality, from 1 to 100</string>
+    <string name="ocam_more_highres">Highest resolution</string>
+    <string name="ocam_more_highres_sub">Uses the largest size the camera offers. Files can get very large.</string>
+    <string name="ocam_more_focus">Focus and light</string>
+    <string name="ocam_more_wait_focus">Wait for focus</string>
+    <string name="ocam_more_wait_focus_sub">The shutter waits until focus locks. Slower, but sharper.</string>
+    <string name="ocam_more_focus_hold">Keep a tapped focus point</string>
+    <string name="ocam_more_focus_hold_sub">After this long, focus goes back to automatic</string>
+    <string name="ocam_more_focus_always">Always</string>
+    <string name="ocam_more_seconds">%1$d s</string>
+    <string name="ocam_more_selfie_light">Selfie light</string>
+    <string name="ocam_more_selfie_light_sub">Turns the screen around the picture white to light your face</string>
+    <string name="ocam_more_selfie_light_rear">Switch to the front camera to use it</string>
+    <string name="ocam_more_video">Videos</string>
+    <string name="ocam_more_mirror_video">Save videos as previewed</string>
+    <string name="ocam_more_mirror_video_sub">Front camera videos stay mirrored, the way they look on screen</string>
+    <string name="ocam_more_storage">Storage</string>
+    <string name="ocam_more_folder">Save to</string>
+    <string name="ocam_more_folder_reset">Back to the default folder</string>
+</resources>

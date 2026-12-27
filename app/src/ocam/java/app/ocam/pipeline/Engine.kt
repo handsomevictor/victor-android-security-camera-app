@@ -18,6 +18,9 @@ import app.grapheneos.camera.BuildConfig
 import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.IMAGE_NAME_PREFIX
 import app.grapheneos.camera.capturer.ImageSaver
+import app.ocam.Busy
+import app.ocam.Notices
+import app.ocam.mark.Embedder
 import app.ocam.Prefs
 import app.ocam.crypto.Keys
 import app.ocam.crypto.hex
@@ -42,9 +45,11 @@ import org.json.JSONObject
  * 处理都在一条线程上做，后台优先级，一次一张（F2 第 3 条）。
  */
 class Engine private constructor(private val app: Context) {
-    val stage = Stage(File(app.filesDir, DIR))
-    val index = SqlIndex(app)
-    private val counter = Counter(stage.dir)
+    // 下面这几样第一次用到时才建：建它们要碰磁盘（找目录、建目录），而这个类是进程启动时在主线程上建的（F25 第 1 条）。
+    // 第一个用到它们的是处理线程上的 start()。
+    val stage by lazy { Stage(File(app.filesDir, DIR)) }
+    val index by lazy { SqlIndex(app) }
+    private val counter by lazy { Counter(stage.dir) }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "ocam-seal") }
     private var model: Model? = null
@@ -63,17 +68,18 @@ class Engine private constructor(private val app: Context) {
 
     private fun net(): Model = model ?: Model.open(app.assets).also { model = it }
 
-    private val maker = PhotoMaker(
+    private val maker by lazy { PhotoMaker(
         keys = { Keys.derive(Keychain.ring(app).current()) },
         signing = { Keychain.vault(app).identity().let { id -> Signing(id.fingerprint, id.keyNo) { core, commitments, time, work -> C2pa.sign(id, core, commitments, time, work) } } },
-        embed = { net().embedder }, extract = { net().extractor }, model = { modelHash },
+        embed = { net().embedder.let { e -> Embedder { y, msg -> Busy.giveWay(); e.embed(y, msg) } } },      // 每一块之前看一眼界面忙不忙（F25 第 2 条）
+        extract = { net().extractor }, model = { modelHash },
         work = File(app.cacheDir, "seal"), appVersion = BuildConfig.VERSION_NAME)
         .also { m ->
             // 调试版：哪一步出的错，在日志里留下异常的类名和代码位置。异常里的文字不记：可能带着路径和照片里的内容
             if (BuildConfig.DEBUG) m.trace = { e -> android.util.Log.w("ocam", e.javaClass.name + e.stackTrace.take(8).joinToString("") { "\n  at " + it.className + "." + it.methodName + ":" + it.lineNumber }) }
-        }
+        } }
 
-    private val pipeline = Pipeline(stage, maker, MediaAlbum(app), index, at = ::crashAt, done = ::published).also { it.trace = maker.trace }
+    private val pipeline by lazy { Pipeline(stage, maker, MediaAlbum(app), index, at = ::crashAt, done = ::published).also { it.trace = maker.trace } }
 
     /** 进程启动时做一次：收拾上次留下的，有没处理完的就接着做。在处理线程上跑，不占主线程。 */
     private fun start() = worker.execute {
@@ -110,6 +116,7 @@ class Engine private constructor(private val app: Context) {
 
     /** [shoot] 做的事。单独列出来，测试不用真的相机也能送一张照片进来。 */
     fun open(taken: Date, format: String, storage: String, where: Location?, cam: CamConfig?): Uri? {
+        Busy.shutter()
         val id = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(taken)                      // 和上游文件名里的那一段一样
         val name = IMAGE_NAME_PREFIX + id + format
         try {
@@ -140,6 +147,7 @@ class Engine private constructor(private val app: Context) {
     /** 没经过我们、上游直接存进相册的照片：在索引里记一行“未保护”。地址以后按文件名找。 */
     private fun bare(name: String, taken: Long, why: String) {
         try { index.put(Row("", name, "", 0, 0, "", taken, null, Kept.UNPROTECTED, false, null, why)) } catch (e: Exception) { /* 空间不够时索引也可能写不进去 */ }
+        Notices.unprotected(app)
     }
 
     /** 相机写完了一张（关掉了文件，或者上游来“取消 pending”）：落盘，开始处理。重复叫没关系。 */
@@ -190,6 +198,7 @@ class Engine private constructor(private val app: Context) {
         val from = uri(app, id).toString()
         val commons = app.getSharedPreferences(CamConfig.COMMON_SHARED_PREFS_NAME, Context.MODE_PRIVATE)
         if (commons.getString(CamConfig.SettingValues.Key.LAST_CAPTURED_ITEM_URI, null) == from) commons.edit().putString(CamConfig.SettingValues.Key.LAST_CAPTURED_ITEM_URI, row.uri).apply()
+        if (row.kept == Kept.UNPROTECTED) Notices.unprotected(app)       // F2 的表：没保护成功，原图进了相册，告诉用户一声
         main.post { for (l in listeners) l.done(id, row) }
     }
 

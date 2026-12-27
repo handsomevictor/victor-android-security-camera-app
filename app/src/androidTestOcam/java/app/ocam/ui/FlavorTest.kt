@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.view.ViewGroup
+import androidx.camera.view.PreviewView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -67,14 +68,17 @@ class FlavorTest {
         assertEquals("图标的底色", 0xFF0B0C0D.toInt(), context.getColor(R.color.ic_launcher_background))
     }
 
-    /** 第 0 步只改了底色，用来确认同名布局盖得过去。以后重画布局时，把这里换成新布局的特征。 */
+    /** 同名布局盖得过去：底色是我们的颜色，上游叫 root 的那一层是我们自己的 [CameraRoot]，工具排的入口在页面上。 */
     @Test
     fun mainLayout_comesFromOurFlavor() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                val root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
-                val colour = (root.background as? ColorDrawable)?.color
-                assertEquals("拍照页的底色", 0xFF10151C.toInt(), colour)
+                val page = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                assertEquals("拍照页的底色", activity.getColor(R.color.ocam_camera_bg), (page.background as? ColorDrawable)?.color)
+                val root = activity.findViewById<android.view.View>(R.id.root)
+                assertTrue("上游叫 root 的那一层，在我们的布局里是 ${root.javaClass.name}", root is CameraRoot)
+                assertTrue("右上角打开工具排的按钮", activity.findViewById<android.view.View>(R.id.ocam_tools) != null)
+                assertEquals("相机画面用 SurfaceView，不用 TextureView（F25 第 4 条）", PreviewView.ImplementationMode.PERFORMANCE, activity.previewView.implementationMode)
             }
         }
     }

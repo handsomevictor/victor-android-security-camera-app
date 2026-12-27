@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- “设置”页（盖过上游的 more_settings.xml）用的样式。尺寸和 app/ocam/ui/ListPage.kt 里的行一样，两种页面看起来是一套。 -->
+<resources>
+    <style name="ThemeOverlay.Ocam.More" parent="">
+        <item name="colorPrimary">@color/ocam_jade</item>
+        <item name="colorOnPrimary">@color/ocam_on_jade</item>
+        <item name="colorSurface">@color/ocam_card</item>
+        <item name="colorOnSurface">@color/ocam_text</item>
+        <item name="colorOnSurfaceVariant">@color/ocam_text_secondary</item>
+        <item name="android:textColorPrimary">@color/ocam_text</item>
+        <item name="android:textColorSecondary">@color/ocam_text_secondary</item>
+        <item name="android:textColorHint">@color/ocam_text_secondary</item>
+        <item name="colorControlActivated">@color/ocam_jade</item>
+    </style>
+
+    <style name="Ocam.More.Label" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">24dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/ocam_text_secondary</item>
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+
+    <style name="Ocam.More.Card" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/ocam_card_bg</item>
+        <item name="android:clipToOutline">true</item>
+    </style>
+
+    <style name="Ocam.More.RowInner" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">64dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
+    </style>
+
+    <style name="Ocam.More.Row" parent="Ocam.More.RowInner">
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <style name="Ocam.More.Texts" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="Ocam.More.Title" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/ocam_text</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Ocam.More.Sub" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/ocam_text_secondary</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+
+    <style name="Ocam.More.Divider" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0.75dp</item>
+        <item name="android:layout_marginStart">18dp</item>
+        <item name="android:layout_marginEnd">18dp</item>
+        <item name="android:background">@color/ocam_divider</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="Ocam.More.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="trackTint">@color/ocam_switch_track</item>
+        <item name="thumbTint">@color/ocam_switch_thumb</item>
+        <item name="trackDecorationTint">@android:color/transparent</item>
+        <!-- 给一个看不见的图标：Material 的开关有图标时，关着的圆钮和开着的一样大，和我们自己画的开关（ListPage 的 SwitchView）就是一个样子 -->
+        <item name="thumbIcon">@drawable/ocam_empty</item>
+    </style>
+</resources>

@@ -31,4 +31,6 @@
     <string name="ocam_badge_working">正在保护</string>
     <string name="ocam_badge_done">已保护</string>
     <string name="ocam_badge_failed">未保护</string>
+    <string name="ocam_scan_hint">对准二维码或条形码</string>
+    <string name="ocam_scan_all">全部\n条码</string>
 </resources>

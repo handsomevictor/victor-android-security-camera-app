@@ -1,5 +1,7 @@
 package app.ocam.ui
 
+import app.ocam.Busy
+import android.os.Build
 import android.graphics.Rect
 import android.net.Uri
 import android.util.TypedValue
@@ -60,6 +62,8 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private val toolRow: ToolRow = a.findViewById(R.id.ocam_tool_row)
     private val badge: ThumbBadge = a.findViewById(R.id.ocam_badge)
     private val sideCircle: View = a.findViewById(R.id.white_option_circle)
+    private val scanFrame: ScanFrame = a.findViewById(R.id.ocam_scan_frame)
+    private val scanAll: View = a.findViewById(R.id.ocam_scan_all)
     private val mainFrame: View = a.findViewById(R.id.main_frame)
     private val cfg: CamConfig get() = a.camConfig
     private val engine = Engine.get(a)
@@ -89,19 +93,26 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         val flash: Int, val flashOk: Boolean, val torch: Boolean, val wide: Boolean, val grid: CamConfig.GridType, val timer: Int, val location: Boolean,
         val audio: Boolean, val eis: Boolean, val eisOk: Boolean, val quality: Int, val qualities: List<String>,
         val exposure: Int, val exposureLo: Int, val exposureHi: Int, val exposureStep: Float,
-        val zoom: Float, val zoomLo: Float, val zoomHi: Float, val thumb: Uri?, val guarded: Boolean,
+        val zoom: Float, val zoomLo: Float, val zoomHi: Float, val thumb: Uri?, val guarded: Boolean, val scanAll: Boolean,
     )
 
     init {
         root.drag = this
-        root.onTouchEnd = { refresh() }
+        root.onTouchEnd = { refresh(); pace() }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         a.previewView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
-        root.viewTreeObserver.addOnPreDrawListener { if (!dragging && !open.running) refresh(); true }
+        root.viewTreeObserver.addOnPreDrawListener { if (!dragging && !open.running) refresh(); pace(); true }
         a.previewView.previewStreamState.observe(a) { refresh() }
 
-        // 上游在画面上往下滑、或者别处要“打开设置”时点的是 settings_option：换成开、收工具排
-        a.settingsIcon.setOnClickListener { toggle() }
+        // 两处上游在代码里上的颜色，换不了资源，只能在这里盖掉：
+        // 录像时右上角的静音按钮，上游给它一个大红的底（静音了是灰的）；设计图里它只是一个白色的话筒，静没静音看图标上有没有那一道斜线
+        a.muteToggle.backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+        // 扫码时上游把框外压暗、框里透亮；我们画自己的框（ScanFrame）。它那一层留着不显示：识别时要问它框有多大
+        a.qrOverlay.alpha = 0f
+
+        // 上游“在画面上往下滑”时点的是 settings_option（原来是打开它的设置面板）。我们的规矩是上滑打开、下滑收起：
+        // 平时这个手势是 CameraRoot 自己接的，轮不到上游；轮到上游的时候（比如相机还没准备好那一下），下滑也只管收起，不会反过来把工具排打开
+        a.settingsIcon.setOnClickListener { if (open.target > 0.5f) close() }
         toolsButton.setOnClickListener { toggle() }
         flash.setOnClickListener { last?.let(::onFlash) }
         pressable(flash); pressable(toolsButton)
@@ -248,7 +259,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
             exposure = ex?.exposureCompensationIndex ?: 0, exposureLo = ex?.exposureCompensationRange?.lower ?: 0, exposureHi = ex?.exposureCompensationRange?.upper ?: 0,
             exposureStep = ex?.exposureCompensationStep?.toFloat() ?: 0f,
             zoom = z?.zoomRatio ?: 1f, zoomLo = z?.minZoomRatio ?: 1f, zoomHi = z?.maxZoomRatio ?: 1f,
-            thumb = item?.uri, guarded = prefs.sign || prefs.watermark,
+            thumb = item?.uri, guarded = prefs.sign || prefs.watermark, scanAll = cfg.isQRMode && cfg.scanAllCodes,
         )
     }
 
@@ -256,6 +267,19 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     val shown: Float get() = open.value
     val opening: Boolean get() = open.target > 0.5f
     val moving: Boolean get() = dragging || open.running || zoomTo.running
+
+    private var fast = false
+
+    /** 手指在屏幕上、动画没停的时候，请屏幕用高刷新率；停了就放开，省电（F25 第 5 条）。只是改一个数，不会重新排版。 */
+    private fun pace() {
+        val want = root.touching || moving
+        if (want == fast) return
+        fast = want
+        if (Build.VERSION.SDK_INT >= 35) root.requestedFrameRate = if (want) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+    }
+
+    /** 现在是不是在请求高刷新率。给测试看的。 */
+    val paced: Boolean get() = fast
     val picked: String? get() = last?.let(::current)
 
     fun refresh() {
@@ -263,6 +287,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         val was = last
         if (s == was) return
         last = s
+        Busy.recording = s.recording
         if (was != null) {
             if (s.mode != was.mode) { a.tabLayout.performHapticFeedback(HapticFeedbackConstants.SEGMENT_TICK); if (open.target > 0f) close() }     // 换模式：震一下，工具排收起
             if ((s.recording && !was.recording) || !canOpen(s)) if (open.target > 0f) close()
@@ -293,6 +318,12 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         sideCircle.alpha = if (s.recording) 1f else 0f
         a.imagePreview.alpha = if (s.recording) 0f else 1f
         float.visibility = if (s.qr || !s.shutter) View.INVISIBLE else View.VISIBLE
+
+        // 扫码：中间是我们的取景框和一句提示；右边的按钮写“全部条码”，打开了是青色的
+        scanFrame.visibility = if (s.qr) View.VISIBLE else View.INVISIBLE
+        scanFrame.shade = s.qr && !s.scanAll                              // 上游的格式开关显示着：给它们垫一条暗的
+        scanAll.visibility = if (s.qr) View.VISIBLE else View.INVISIBLE
+        scanAll.isSelected = s.scanAll
 
         renderTags(s)
         renderZoom(s)
@@ -387,7 +418,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private fun onTool(id: String) {
         when (id) {
             SECURITY -> Screens.security(a)
-            SETTINGS -> a.settingsDialog.findViewById<View>(R.id.more_settings)?.performClick()      // 上游自己的“更多设置”，录像时它会说现在不能开
+            SETTINGS -> { MorePage.camera = java.lang.ref.WeakReference(a); a.settingsDialog.findViewById<View>(R.id.more_settings)?.performClick() }      // 上游自己的“更多设置”，录像时它会说现在不能开
             else -> { tool = id; last?.let(::render) }
         }
     }

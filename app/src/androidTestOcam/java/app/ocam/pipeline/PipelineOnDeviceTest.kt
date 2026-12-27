@@ -18,7 +18,9 @@ import app.grapheneos.camera.CapturedItems
 import app.grapheneos.camera.ITEM_TYPE_IMAGE
 import app.grapheneos.camera.capturer.DEFAULT_MEDIA_STORE_CAPTURE_PATH
 import app.grapheneos.camera.util.removePendingFlagFromUri
+import app.ocam.Busy
 import app.ocam.Hooks
+import app.ocam.Notices
 import app.ocam.Prefs
 import app.ocam.crypto.RecoveryText
 import app.ocam.crypto.hex
@@ -269,17 +271,48 @@ class PipelineOnDeviceTest {
         }
     }
 
+    /** F25 第 2 条：每做一块水印之前都看一眼界面忙不忙。手指按着屏幕时它等着，抬起来接着做，照片照样受保护。 */
+    @Test fun whileAFingerIsOnTheScreen_processingWaits_andGoesOnWhenItLifts() {
+        engine.paused = true
+        send(0, asset("o6.jpg"))
+        Thread.sleep(Busy.AFTER_SHUTTER + 100)                           // 送一张进来算按了一次快门：等它那一段过去，下面只看“手指按着”
+        val before = Busy.asked
+        Busy.touching = true
+        try {
+            engine.paused = false
+            engine.kick()
+            val end = System.nanoTime() + 120 * 1_000_000_000L
+            while (Busy.asked == before) { assertTrue("两分钟了还没开始做水印", System.nanoTime() < end); Thread.sleep(10) }
+            Thread.sleep(700)
+            assertEquals("手指按着的这 0.7 秒里，第一块没有做下去", before + 1, Busy.asked)
+        } finally {
+            Busy.touching = false
+        }
+        waitDone()
+        assertEquals("一张照片 16 块，每块之前问一次", 16, Busy.asked - before)
+        assertTrue(album().containsKey(name(0)))
+        assertEquals(Kept.PROTECTED, engine.index.get(name(0))!!.kept)
+    }
+
     /** F2 的表：处理不了的照片（这里是少了后半截的），原样进相册，标未保护。 */
     @Test fun photoThatCannotBeProcessed_isKeptAsIs_andMarkedUnprotected() {
         val whole = asset("real.jpg")
         val broken = whole.copyOf(whole.size * 2 / 3)
-        send(0, broken)
-        waitDone()
-        val row = engine.index.get(name(0))!!
-        assertEquals(Kept.UNPROTECTED, row.kept)
-        assertFalse(row.signed); assertNull(row.mark)
-        assertTrue(row.error, row.error!!.startsWith("protect:"))
-        assertArrayEquals(broken, read(album().getValue(name(0))))
+        val notices = app.getSystemService(android.app.NotificationManager::class.java)
+        inst.uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        notices.cancel(Notices.UNPROTECTED_ID)
+        try {
+            send(0, broken)
+            waitDone()
+            val row = engine.index.get(name(0))!!
+            assertEquals(Kept.UNPROTECTED, row.kept)
+            assertFalse(row.signed); assertNull(row.mark)
+            assertTrue(row.error, row.error!!.startsWith("protect:"))
+            assertArrayEquals(broken, read(album().getValue(name(0))))
+            // 这条路（进了暂存、处理时才发现不行）也要告诉用户一声；另一条路（暂存放不下）在 PagesOnDeviceTest 里查
+            val notice = notices.activeNotifications.firstOrNull { it.id == Notices.UNPROTECTED_ID }?.notification
+            assertEquals("发了一条“1 张没保护成功”的通知", 1, notice?.number)
+        } finally { notices.cancel(Notices.UNPROTECTED_ID) }
     }
 
     /** 还在处理的照片被删掉（上游写到一半出错，或者用户在相册里删）：不会再冒出来。 */

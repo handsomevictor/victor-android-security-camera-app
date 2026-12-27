@@ -21,6 +21,7 @@ JPEG, PHOTO = SRC + "cpp/ocam_jpeg.cpp", SRC + "java/app/ocam/mark/Photo.kt"
 JPG, SELF = SRC + "java/app/ocam/mark/Jpg.kt", SRC + "java/app/ocam/ui/SelfTest.kt"
 RECORD, CERTS, RING = SRC + "java/app/ocam/sign/Record.kt", SRC + "java/app/ocam/sign/Certs.kt", SRC + "java/app/ocam/crypto/KeyRing.kt"
 EXIF = SRC + "java/app/ocam/mark/Exif.kt"
+BUSY = SRC + "java/app/ocam/Busy.kt"
 RESULTS = "app/build/test-results/testOcamDebugUnitTest"
 
 # 名字，文件，原来的写法，改坏的写法，跑哪些测试，该由谁发现（别的测试碰巧变红不算）。
@@ -151,6 +152,12 @@ MUTANTS = [
     ("坏掉的恢复密钥文件当成没有", RING, 'if (out.count { it.current } != 1) throw IOException("恢复密钥的文件坏了")', "", "app.ocam.crypto.KeyRingTest", "KeyRingTest#文件坏了"),
     ("成品的 EXIF 里不写时间说明", PHOTO, "if (exifNote == null) Segments.miniExif(meta.orientation) else Exif.segment(meta.orientation, exifNote)", "Segments.miniExif(meta.orientation)", "app.ocam.mark.GoldenTest", "GoldenTest#带时间说明的成品"),
     ("EXIF 的说明按错的字节序写", EXIF, "comment.toByteArray(Charsets.UTF_16BE)", "comment.toByteArray(Charsets.UTF_16LE)", "app.ocam.mark.ExifTest", "ExifTest#写进去的方向和说明读得回来"),
+    # 后台处理给界面让路（F25 第 2 条）
+    ("手指按着也不等", BUSY, "fun now(): Boolean = touching || clock() - shotAt < AFTER_SHUTTER", "fun now(): Boolean = clock() - shotAt < AFTER_SHUTTER", "app.ocam.BusyTest", "BusyTest#whileAFingerIsDown"),
+    ("手指不抬就等四倍那么久", BUSY, "while (now() && clock() - start < AT_MOST) sleep(20)", "while (now() && clock() - start < AT_MOST * 4) sleep(20)", "app.ocam.BusyTest", "BusyTest#aFingerThatNeverLifts"),
+    ("按了快门不等", BUSY, "fun shutter() { shotAt = clock() }", "fun shutter() { }", "app.ocam.BusyTest", "BusyTest#rightAfterTheShutter"),
+    ("录像时不歇", BUSY, "if (recording && !now()) { sleep(WHILE_RECORDING); return clock() - start }", "", "app.ocam.BusyTest", "BusyTest#whileRecording"),
+    ("录像时一直等", BUSY, "if (recording && !now()) { sleep(WHILE_RECORDING); return clock() - start }", "while (recording && clock() - start < AT_MOST) sleep(20)", "app.ocam.BusyTest", "BusyTest#whileRecording"),
 ]
 
 

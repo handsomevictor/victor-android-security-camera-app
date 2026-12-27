@@ -31,4 +31,6 @@
     <string name="ocam_badge_working">Protecting</string>
     <string name="ocam_badge_done">Protected</string>
     <string name="ocam_badge_failed">Not protected</string>
+    <string name="ocam_scan_hint">Point at a QR code or barcode</string>
+    <string name="ocam_scan_all">All\ncodes</string>
 </resources>
