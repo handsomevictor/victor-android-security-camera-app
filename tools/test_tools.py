@@ -477,6 +477,84 @@ def on_phone():
             setattr(phone, k, v)
 
 
+# ---------- 4. 模拟器：认不出是自己那台，一句话都不发 ----------
+def emulator_is_ours():
+    """2026-12-27 出过事：另一个项目的模拟器占了同一个端口，命令发给了它（docs/LESSONS.md 第 100 条）。这里用假的进程表和假的调试命令。"""
+    import socket
+    import emu
+    if not os.environ.get("OCAM_GUARD"):                # 两处写的端口和开关要一样；拿副本试的时候副本可以先走一步
+        assert all(ocam_env.ENV[k] == v for k, v in guard.OURS.items()), "护栏里的 OURS 和 tools/ocam_env.py 不一致"
+    with socket.socket() as s:                          # 真的问一次系统：谁在听这个端口
+        s.bind(("127.0.0.1", 0))
+        s.listen(1)
+        port = s.getsockname()[1]
+        assert emu.listener(port) in ({os.getpid()}, None)
+    assert emu.listener(port) in (set(), None)
+
+    me, other = 100, 999
+    world = {"pid": me, "ports": {emu.EMU_PORT: {me}, emu.EMU_PORT + 1: {me}, emu.ADB_PORT: set()}, "name": emu.NAME, "exe": "/ours/adb"}
+    sent, killed, started = [], [], []
+
+    def fake_adb(*a, check=True, **kw):
+        sent.append(" ".join(a))
+        out = "%s\n\n" % world["name"] if "avd_name" in a[-1] else "1\n1\n" if "boot_completed" in a[-1] else "package:/system/framework/framework-res.apk"
+        return subprocess.CompletedProcess(a, 0, out, "")
+
+    def fake_sub_run(cmd, *a, **kw):
+        sent.append(" ".join(str(c) for c in cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    tmp = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    names = ("adb", "alive", "listener", "exe", "tool", "run", "ask_server", "PID", "LOG", "LOCAL")
+    old, old_kill, old_run, old_popen = {k: getattr(emu, k) for k in names}, os.kill, subprocess.run, subprocess.Popen
+    emu.adb, emu.alive, emu.listener, emu.exe, emu.tool = fake_adb, lambda: None if world["pid"] in killed else world["pid"], lambda p: world["ports"].get(p, set()), lambda pid: world["exe"], lambda n: "/ours/" + n
+    emu.run, emu.ask_server, emu.PID, emu.LOG, emu.LOCAL = (lambda cmd, env, check=True, **kw: fake_sub_run(cmd)), (lambda *a, **k: "0029"), tmp / "emu.pid", tmp / "emu.log", tmp
+    os.kill, subprocess.run = (lambda pid, sig: killed.append(pid)), fake_sub_run
+    subprocess.Popen = lambda *a, **k: started.append(a) or (_ for _ in ()).throw(AssertionError("不该启动模拟器"))
+
+    def go(f, *a):
+        del sent[:], killed[:], started[:]
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                f(*a)
+            except SystemExit as e:
+                return str(e.code)
+        return "好"
+    try:
+        assert emu.mine() and go(emu.need) == "好"                                           # 三样都对：是我们的
+        world["ports"][emu.EMU_PORT + 1] = {other}                                          # 调试口是别的进程在听
+        assert not emu.mine() and "认不出" in go(emu.need) and not sent, "端口不是我们的模拟器在听时，一条命令都不能发"
+        assert "认不出" in go(emu.install, "x.apk") and "认不出" in go(emu.test, []) and not sent
+        assert "认不出" in go(emu.up) and not sent and not started and not killed             # 不去重启调试服务，也不再启动一台
+        world["ports"][emu.ADB_PORT], world["exe"] = {other}, "/theirs/adb"
+        assert go(emu.down) == "好" and killed and set(killed) == {me}, "只能关我们自己记下的进程"
+        assert not any("kill-server" in c or "emu kill" in c for c in sent), "不能对别人的模拟器说关机，也不能关别人的调试服务"
+        world["ports"].update({emu.EMU_PORT + 1: {me}, emu.ADB_PORT: set()})
+        world["name"] = "someone_else"                                                      # 端口对，但它报的名字不是我们的
+        assert not emu.mine() and "认不出" in go(emu.need)
+        world.update(name=emu.NAME, pid=None)                                               # 我们的没开，端口被别人占着
+        world["ports"].update({emu.EMU_PORT: {other}, emu.EMU_PORT + 1: {other}})
+        assert "被别的程序占着" in go(emu.up) and not sent and not started and not killed, "端口被占时什么都不能碰"
+        world["ports"].update({emu.EMU_PORT: set(), emu.EMU_PORT + 1: set(), emu.ADB_PORT: {other}})
+        assert "不是我们的" in go(emu.up) and not started and not any("kill-server" in c for c in sent), "调试服务的端口上是别人的服务时不能关它"
+
+        @settings(max_examples=300, deadline=None, database=None)
+        @given(st.sampled_from([me, None]), st.sampled_from([{me}, {other}, {me, other}, set(), None]), st.sampled_from([{me}, {other}, {me, other}, set(), None]),
+               st.sampled_from([emu.NAME, "someone_else", "", emu.NAME + "2"]))
+        def any_mix(pid, console, debug, name):
+            world.update(pid=pid, name=name)
+            world["ports"].update({emu.EMU_PORT: console, emu.EMU_PORT + 1: debug})
+            del sent[:]
+            ports_ok = all(w in ({me}, None) for w in (console, debug))                     # None：这台电脑查不了端口，只能靠名字
+            assert emu.mine() == (pid == me and ports_ok and name == emu.NAME), (pid, console, debug, name)
+            assert ports_ok and pid == me or not sent, "认不出时不能发命令"
+        any_mix()
+    finally:
+        for k, v in old.items():
+            setattr(emu, k, v)
+        os.kill, subprocess.run, subprocess.Popen = old_kill, old_run, old_popen
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def models_fetch():                                     # tools/models.py：内容和清单差一个字节都不能留下来
     import json
     import models
@@ -532,7 +610,7 @@ def models_fetch():                                     # tools/models.py：内�
 if __name__ == "__main__":
     bad = 0
     for name, f in (("护栏：该拦的拦，平常的放行", table), ("护栏：换着花样包起来，照样拦得住", still_blocked), ("护栏：平常的命令连在一起，不误伤", still_fine), ("护栏：再乱的命令也不会让它出错", never_crashes),
-                    ("提交：凭证、邮箱、不该公开的文件", commits), ("推送：没测过不给推，历史里的也查", pushes), ("手机：没许可一条命令都不发，只动试用版", on_phone), ("模型：和清单差一点就不留下，文件名跑不出去", models_fetch)):
+                    ("提交：凭证、邮箱、不该公开的文件", commits), ("推送：没测过不给推，历史里的也查", pushes), ("手机：没许可一条命令都不发，只动试用版", on_phone), ("模拟器：认不出是自己那台就一句话都不发，不碰别人的进程", emulator_is_ours), ("模型：和清单差一点就不留下，文件名跑不出去", models_fetch)):
         t = time.time()
         try:
             f()

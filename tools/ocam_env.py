@@ -12,7 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = ROOT / ".local"
 SDK, JDK = LOCAL / "android-sdk", LOCAL / "jdk"         # 本项目自己的 Android SDK 和 JDK，由 tools/setup_local.py 装。不用全局的
-ADB_PORT, EMU_PORT = 15640, 5640                        # 默认是 5037 和 5554。模拟器端口超过 5584，别的 adb 服务扫不到它
+ADB_PORT, EMU_PORT = 15660, 5660                        # 默认是 5037 和 5554。模拟器端口超过 5584，别的 adb 服务扫不到它
+# 2026-12-27 以前是 15640 和 5640，和这台电脑上另一个项目撞了（docs/LESSONS.md 第 100 条）。数字不一样不保证不撞：emu.py 每次都会认设备
 TRIAL, RELEASE = "app.ocam.dev", "app.ocam"             # 试用版（模拟器和手机上测的都是它）和正式版
 ENV = {
     "ANDROID_ADB_SERVER_PORT": str(ADB_PORT),

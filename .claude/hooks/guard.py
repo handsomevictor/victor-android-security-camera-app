@@ -12,7 +12,7 @@ import sys
 
 ROOT = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 HOME = os.path.expanduser("~")
-OURS = {"ANDROID_ADB_SERVER_PORT": "15640", "ADB_USB": "0", "ADB_MDNS": "0", "ADB_EMU": "0"}     # 和 tools/ocam_env.py 一致
+OURS = {"ANDROID_ADB_SERVER_PORT": "15660", "ADB_USB": "0", "ADB_MDNS": "0", "ADB_EMU": "0"}     # 和 tools/ocam_env.py 一致
 KEY_DIR = "original-release"                                                                    # 发布密钥的文件夹，在仓库外面
 NOREPLY = re.compile(r"(@users\.noreply\.github\.com|^noreply@github\.com)$")
 

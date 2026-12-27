@@ -15,6 +15,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -41,8 +42,57 @@ def alive():                                            # 记下的进程还在�
     return pid if "-avd %s" % NAME in r.stdout and str(EMU_PORT) in r.stdout else None
 
 
+def listener(port):                                     # 谁在听这个端口：进程号的集合。这台电脑上查不了（没有 lsof）返回 None
+    try:
+        r = subprocess.run(["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return {int(x) for x in r.stdout.split() if x.isdigit()}
+
+
+def exe(pid):                                           # 这个进程是哪个程序。macOS 的 ps 给完整路径，Linux 看 /proc
+    link = Path("/proc/%d/exe" % pid)
+    if link.exists():
+        return os.path.realpath(link)
+    return subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+
+def mine():
+    """对面那一台是不是我们自己的。三样都对才算：记下的进程还在；在听我们那两个端口的就是它；它自己报的 AVD 名字是我们的。
+
+    2026-12-27 出过事：别的项目的模拟器先占了同一个端口，我们的没占到，这里只看“有一台叫这个编号的设备开着”，
+    就把十几个小时的命令都发给了别人的模拟器（docs/LESSONS.md 第 100 条）。所以每次发命令前都认一遍。
+    """
+    pid = alive()
+    if not pid:
+        return False
+    for port in (EMU_PORT, EMU_PORT + 1):
+        who = listener(port)
+        if who is not None and who != {pid}:
+            return False                                # 端口不是我们的模拟器在听：一句话都不往那边发
+    r = adb("shell", "getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name", check=False)
+    return r.returncode == 0 and NAME in r.stdout.split()
+
+
+def free_or_die():                                      # 启动之前：我们的两个端口必须是空的
+    for port in (EMU_PORT, EMU_PORT + 1):
+        who = listener(port)
+        if who is None:                                 # 没有 lsof：能连上就是有人在听
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                who = {0}
+            except OSError:
+                who = set()
+        if who:
+            die("端口 %d 被别的程序占着（进程 %s），多半是别的项目的模拟器。不能再用这个端口，也不要去动那个进程：\n"
+                "告诉作者，换端口要改 tools/ocam_env.py 和护栏里对应的那一行。" % (port, "、".join(str(p) for p in sorted(who)) or "查不到"))
+
+
 def server():                                           # 我们自己的 adb 服务：不看 USB，不连无线，不认别的模拟器
     a = tool("adb")
+    for pid in listener(ADB_PORT) or ():                # 这个端口上已经有一个调试服务：是我们的 SDK 里的那个才能关掉重开
+        if os.path.realpath(exe(pid)) != os.path.realpath(a):
+            die("端口 %d 上的调试服务不是我们的（进程 %d）。别的项目可能也用了这个端口。不要动它，告诉作者换端口。" % (ADB_PORT, pid))
     if b"ADB_USB" not in Path(a).read_bytes():
         die("adb 太旧，没法让它不碰手机。在 tools/toolchain.json 里换成新的 platform-tools，再运行 tools/setup_local.py。")
     subprocess.run([a, "-P", str(ADB_PORT), "kill-server"], env=ours(), capture_output=True)
@@ -59,8 +109,11 @@ def booted():
 
 def up(window=False, photo=None):
     LOCAL.mkdir(exist_ok=True)
-    if alive() and ask_server(ADB_PORT, "host:version") and booted():
+    if alive() and ask_server(ADB_PORT, "host:version") and mine() and booted():
         return print("模拟器已经开着：%s" % SERIAL)
+    if alive():
+        die("记下的模拟器进程还在，但认不出它是我们那一台（端口不是它在听，或者它没回话）。先运行 tools/emu.py down，再 up。")
+    free_or_die()                                       # 先看端口，再动调试服务：端口被占时什么都不碰
     server()
     avd = Path(ours()["ANDROID_AVD_HOME"])
     image = IMAGE
@@ -79,10 +132,13 @@ def up(window=False, photo=None):
     while time.time() < end:
         if p.poll() is not None:
             die("模拟器没起来，看 %s 的末尾：\n%s" % (LOG, LOG.read_text(errors="replace")[-600:]))
-        if booted():
+        if listener(EMU_PORT + 1) not in (None, set(), {p.pid}):
+            p.terminate()
+            die("刚启动的模拟器没占到端口 %d，是别的程序在听。已经把刚启动的这个关掉了。告诉作者换端口。" % (EMU_PORT + 1))
+        if mine() and booted():
             return print("模拟器开好了：%s" % SERIAL)
-        if SERIAL not in (ask_server(ADB_PORT, "host:devices") or ""):
-            ask_server(ADB_PORT, "host:emulator:%d" % (EMU_PORT + 1), 1)       # 它一般会自己登记，没登记就替它说一声
+        if listener(EMU_PORT + 1) == {p.pid} and SERIAL not in (ask_server(ADB_PORT, "host:devices") or ""):
+            ask_server(ADB_PORT, "host:emulator:%d" % (EMU_PORT + 1), 1)       # 它一般会自己登记，没登记就替它说一声：只在确实是它在听这个端口时
         time.sleep(2)
     die("等了 5 分钟还没开完机，看 %s" % LOG)
 
@@ -90,7 +146,10 @@ def up(window=False, photo=None):
 def down():
     pid = alive()
     if pid:
-        adb("emu", "kill", check=False)
+        if mine():                                      # “请你关机”这句话只对认得出的那一台说；认不出就只关我们记下的进程
+            adb("emu", "kill", check=False)
+        else:
+            os.kill(pid, signal.SIGTERM)
         for _ in range(30):
             if not alive():
                 break
@@ -99,14 +158,15 @@ def down():
             os.kill(pid, signal.SIGTERM)                # 只关我们自己记下的那个进程
     if PID.exists():
         PID.unlink()
-    if ask_server(ADB_PORT, "host:version"):
-        subprocess.run([tool("adb"), "-P", str(ADB_PORT), "kill-server"], env=ours(), capture_output=True)
+    a = tool("adb")
+    if all(os.path.realpath(exe(p)) == os.path.realpath(a) for p in listener(ADB_PORT) or ()) and ask_server(ADB_PORT, "host:version"):
+        subprocess.run([a, "-P", str(ADB_PORT), "kill-server"], env=ours(), capture_output=True)       # 只关我们自己的调试服务
     print("模拟器已关")
 
 
 def need():
-    if not (alive() and booted()):
-        die("模拟器没开，先运行 tools/emu.py up")
+    if not (mine() and booted()):
+        die("模拟器没开，或者认不出是我们那一台。先运行 tools/emu.py up")
 
 
 def install(apk):
@@ -153,7 +213,7 @@ if __name__ == "__main__":
     elif c == "down":
         down()
     elif c == "status":
-        print("开着" if alive() and booted() else "没开")
+        print("开着" if mine() and booted() else "没开")
     elif c == "install" and rest:
         install(rest[0])
     elif c == "test":
