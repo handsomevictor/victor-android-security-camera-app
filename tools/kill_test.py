@@ -89,7 +89,17 @@ def state(tmp):
     sys.exit("调试入口没有回话：装的是调试版吗？")
 
 
+def death(step):
+    """进程是怎么没的。True：做完第 step 步以后照我们写的自己杀的；不是的话，返回系统日志里说的原因。"""
+    if f"crash-at {step}" in emu("logcat", "-d", "-s", "ocam:I", check=False):
+        return True
+    log = emu("logcat", "-d", check=False)
+    told =[line.split(": ", 1)[-1][:200] for line in log.splitlines() if PKG in line and any(k in line for k in ("Killing", "ANR in", "has died", "Force stopping", "lowmemorykiller"))]
+    return "；".join(told[-3:]) or "系统日志里没说"
+
+
 def prepare():
+    emu("logcat", "-c", check=False)                    # 每一项从空的系统日志开始：出了事查原因时，看到的都是这一项的
     cast("CLEAN")
     wipe_album()
     cast("DEFAULTS")
@@ -163,13 +173,21 @@ def kill_at(step, tmp):
     prepare()
     cast("CRASH_AT", "--ei", "step", str(step))
     cast("INJECT", "--el", "base", str(BASE))
+    # 进程死没死，看的是 App 自杀前写的那一行日志，不是“现在还有没有这个进程”：
+    # 系统发现进程死了，十几毫秒就会把它重新叫起来接着做（这是好事），每秒查一次进程根本看不见它死过
     died = False
     for _ in range(60):
         time.sleep(1)
-        if not alive():
+        if death(step) is True or not alive():
             died = True
             break
     if not expect(died, f"{what}：进程确实被杀了"):
+        scene(tmp, what)
+        return
+    why = death(step)
+    if why is not True:                                 # 进程没了，但不是做完这一步以后自己杀的：这一项等于没测到，照实说
+        expect(False, f"{what}：进程是做完这一步以后自己杀的（系统日志里说的是：{why}）")
+        scene(tmp, what)
         return
     # F2-2 要的是“重启后一张不少，一张不多”。先给系统一点时间：它自己把 App 叫起来接着做（WorkManager）最好，用了多久记下来；
     # 没有就像用户那样重新打开 App。模拟器上系统常常迟迟不跑排着的任务，所以这一段只记录，不算过不过
@@ -190,11 +208,13 @@ def scene(tmp, what):
     """没等到照片时把现场留下来：进程在不在、暂存里每张停在哪一步、系统日志里和我们有关的最后几百行（日志只留在本机的 .local/ 里）。"""
     was = alive()
     s = state(tmp)
-    log = emu("logcat", "-d", "-t", "3000", check=False)
-    keep = [line for line in log.splitlines() if any(k in line for k in ("ocam", "AndroidRuntime", "WM-", "lowmemorykiller", "ActivityManager: Process", "ActivityManager: Killing", "am_proc", "JobScheduler"))]
+    log = emu("logcat", "-d", check=False)              # 每一项开头清过日志，这里是这一项从头到尾的
+    keep = [line for line in log.splitlines() if any(k in line for k in ("ocam", "WM-", "lowmemorykiller", "ActivityManager: Process", "Killing", "ANR in", "has died", "am_proc", "JobScheduler", "freez", "Freez", "FATAL"))
+            and "com.android.commands.content" not in line]
     out = ROOT / ".local/tests/logs" / time.strftime("kill-scene-%m%d-%H%M%S.txt")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(keep[-600:]), encoding="utf-8")
+    exits = emu("shell", "dumpsys", "activity", "exit-info", PKG, check=False)      # 系统自己记的“这个进程最近几次是怎么没的”，不怕日志被冲掉
+    out.write_text("\n".join(keep[-1500:]) + "\n\n==== 系统记的进程退出原因 ====\n" + "\n".join(exits.splitlines()[:80]), encoding="utf-8")
     print("      现场：进程%s；暂存 %s；索引 %s；日志在 %s" % ("在" if was else "不在", s.get("stage_info", s["stage"]), [(r["name"], r["kept"], r["error"]) for r in s["index"]], out.relative_to(ROOT)))
 
 

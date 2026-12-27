@@ -208,6 +208,7 @@ class Engine private constructor(private val app: Context) {
         val f = File(app.filesDir, "crash-at")
         if (!f.exists() || f.readText().trim().toIntOrNull() != step) return
         f.delete()
+        android.util.Log.i("ocam", "crash-at $step")                    // 测试脚本靠这一行分清：是照这里写的自己杀的，还是系统杀的
         Process.killProcess(Process.myPid())
     }
 

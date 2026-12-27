@@ -128,7 +128,9 @@ class LooksOnDeviceTest {
         val d = a.resources.displayMetrics.density
         val min = (48f * d).toInt() - 1
         val root = a.findViewById<View>(android.R.id.content)
-        for (v in all(root).filter { it.isClickable && it.isShown }) {
+        // 上游的设置按钮在我们的布局里是 0×0、不给读屏的一个钩子（上游的代码要点它），上游自己会把它设回“显示”：看不见也摸不到，不算控件
+        val hook = { v: View -> v.width == 0 && v.height == 0 && v.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        for (v in all(root).filter { it.isClickable && it.isShown && !hook(it) }) {
             val name = v.contentDescription?.toString()?.takeUnless(String::isBlank) ?: all(v).filterIsInstance<TextView>().firstOrNull { it.text.isNotBlank() }?.text?.toString()
             if (name == null) problems.add("$where：有个 ${v.javaClass.simpleName} 没有读屏名称")
             if (v.width < min || v.height < min) problems.add("$where：“$name”触摸范围 ${(v.width / d).toInt()}×${(v.height / d).toInt()} dp")
