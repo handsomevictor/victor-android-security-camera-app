@@ -150,6 +150,10 @@ android {
             test.inputs.dir(layout.projectDirectory.dir("src/ocam/cpp")).withPropertyName("ocamCpp").withPathSensitivity(PathSensitivity.RELATIVE)
             test.inputs.files(rootProject.file("tools/vectors.json"), rootProject.file("tools/sign_demo.py"), rootProject.fileTree("testdata/golden"), rootProject.fileTree("testdata/phone"), rootProject.fileTree(".local/models"))
                 .withPropertyName("ocamAnswers").withPathSensitivity(PathSensitivity.RELATIVE)
+            // 测试的临时文件放在 app/build 里，不往系统的临时目录写（这台电脑上别的项目也在用它）
+            val ocamTmp = layout.buildDirectory.dir("ocam/tmp").get().asFile
+            test.doFirst { ocamTmp.mkdirs() }
+            test.systemProperty("java.io.tmpdir", ocamTmp.path)
             test.systemProperty("java.library.path", layout.buildDirectory.dir("ocam/host").get().asFile.path)   // 单元测试在电脑上跑，用电脑版的 libocam
             test.systemProperty("ocam.root", rootProject.projectDir.path)
             test.systemProperty("java.awt.headless", "true")       // 测试里用 ImageIO 画样张，不许它在桌面上弹图标

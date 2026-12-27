@@ -147,7 +147,7 @@ class RecordTest {
             assertEquals(c.getString("name"), c.getString("want"), got)
             seen.merge(got, 1, Int::plus)
         }
-        assertTrue("考题少了：$seen", cases.length() >= 140 && seen.getValue("forged") >= 90 && seen.getValue("A") >= 20 && seen.getValue("none") >= 3 && seen.getValue("newer") >= 2)
+        assertTrue("考题少了：$seen", cases.length() >= 160 && seen.getValue("forged") >= 90 && seen.getValue("A") >= 20 && seen.getValue("none") >= 3 && seen.getValue("newer") >= 2)
     }
 
     @Test fun `去掉 C2PA 段：头的结构对不对、去掉以后是什么，照 rules_json 考`() {
@@ -174,7 +174,7 @@ class RecordTest {
             if (got) ok++
             if (c.getString("name") == "标准写法") pem = text
         }
-        assertTrue("考题少了", cases.length() >= 70 && ok >= 8 && ok <= cases.length() - 55)
+        assertTrue("考题少了", cases.length() >= 95 && ok >= 8 && ok <= cases.length() - 55)
         try { Record.signerDer(""); throw AssertionError("空的不该认") } catch (e: IllegalArgumentException) { /* 对 */ }
         // 交给 C2PA 的库当信任锚的，是重新写出来的标准写法
         val der = Record.signerDer(pem)

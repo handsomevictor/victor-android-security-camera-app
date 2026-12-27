@@ -190,7 +190,8 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
      * “钥匙不在了”只看 getKey 返回 null：钥匙库出错时它会抛异常，而 containsAlias 出错时也返回 false，不能拿来判断。
      */
     private fun load(): Identity? {
-        val o = try { JSONObject(file.readText()) } catch (e: org.json.JSONException) { return null }
+        // 嵌套几十万层的文件会把解析器的栈撑爆：也是坏了，不能让它每次打开都崩
+        val o = try { JSONObject(file.readText()) } catch (e: org.json.JSONException) { return null } catch (e: StackOverflowError) { return null }
         try {
             if (o.getInt("v") > 1) throw IOException("钥匙的文件是新版本写的，这一版读不了")
             if (o.getInt("v") != 1) return null                         // 0、负数：不是哪个版本写的，文件坏了

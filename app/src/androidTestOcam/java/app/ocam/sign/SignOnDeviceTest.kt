@@ -310,6 +310,16 @@ class SignOnDeviceTest {
             ran++
         }
         assertTrue("只考到 $ran 种，少了", ran >= 10)
+        // 身份文件里是嵌套了二十万层的东西：解析它会把栈撑爆。也算坏了，重新生成、留下记号，不能每次打开都崩（第四轮验收发现的）
+        run {
+            val first = vault("c").identity()
+            File(app.filesDir, "test-c/keys/identity.json").writeText("{\"v\":1,\"root\":" + "[".repeat(200_000))
+            val next = vault("c", fresh = false)
+            val second = next.identity()
+            assertNotEquals("嵌套二十万层", first.fingerprint, second.fingerprint)
+            assertTrue("嵌套二十万层：没留下“签名身份换过”的记号", next.lost)
+            assertEquals("嵌套二十万层", second.fingerprint, vault("c", fresh = false).identity().fingerprint)
+        }
         // 反过来：只是给人看的那几项坏了（生成时间、出生证明、钥匙在哪），钥匙和证书都好，就接着用，不能把身份换掉
         val keep = vault("c")
         val kept = keep.identity()
@@ -479,7 +489,7 @@ class SignOnDeviceTest {
         val stores = rules.getJSONArray("stores")
         val signers = rules.getJSONArray("signers")
         val strips = rules.getJSONArray("strips")
-        assertTrue("考题少了", stores.length() >= 140 && signers.length() >= 70 && strips.length() >= 30)
+        assertTrue("考题少了", stores.length() >= 160 && signers.length() >= 95 && strips.length() >= 30)
         for (i in 0 until strips.length()) {
             val c = strips.getJSONObject(i)
             val got = try { Segments.stripC2pa(c.getString("jpg").chunked(2).map { it.toInt(16).toByte() }.toByteArray()).hex() } catch (e: IOException) { null }

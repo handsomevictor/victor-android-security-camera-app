@@ -5,14 +5,16 @@ import { sha256 } from '@noble/hashes/sha2.js';
 
 const LABEL = 'app.ocam.record', utf8 = s => new TextEncoder().encode(s);
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
-const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
+const cat = (...a) => join(a);                          // 少量几段时这么写；段数可能上十万的地方直接用 join：展开成参数会撑爆调用栈
+const join = a => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
 const u16 = n => new Uint8Array([n >> 8, n & 255]), u32 = n => new Uint8Array([n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255]);
 const b64 = b => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); };
 // 记录里的 signer 必须是正好一张证书的 PEM，除了空白一个字都不能多。返回这张证书的 DER，不是就返回 null。和 sign_demo.py 的 der() 一样。
 // 为什么这么严：C2PA 的库读信任锚时不看标签，任何 -----BEGIN xxx----- 段都算一张证书；只数“BEGIN CERTIFICATE”有几个，夹一段换了标签的就混过去了。
 export function signerDer(signer) {
   // 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
-  const m = typeof signer === 'string' && /^[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*$/.exec(signer);
+  // 最长 4096 个字符，和 sign_demo.py 的 SIGNER_MOST 一样
+  const m = typeof signer === 'string' && signer.length <= 4096 && /^[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*$/.exec(signer);
   if (!m) return null;
   const text = m[1].replace(/[ \t\r\n]/g, ''); let der;
   try { der = unb64(text); } catch { return null; }
@@ -42,7 +44,7 @@ const realTime = (y, mo, d, h, mi, sec) => {            // 真有这一天、这
   return mo >= 1 && mo <= 12 && d >= 1 && d <= days[mo - 1] && h <= 23 && mi <= 59 && sec <= 59;
 };
 function certTime(x) {                                  // 证书里的时间：2049 年以前 YYMMDDHHMMSSZ，2050 年以后 YYYYMMDDHHMMSSZ，真有这一刻
-  if (x[0] !== 0x17 && x[0] !== 0x18) return false;
+  if (!(x[0] === 0x17 && x[1].length === 13) && !(x[0] === 0x18 && x[1].length === 15)) return false;      // 先看长度再转成文字：内容可以有几十万字节
   const m = (x[0] === 0x17 ? /^([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z$/ : /^([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z$/).exec(String.fromCharCode(...x[1]));
   if (!m) return false;
   const v = m.slice(1).map(Number), y = x[0] === 0x17 ? v[0] + (v[0] >= 50 ? 1900 : 2000) : v[0];
@@ -114,7 +116,7 @@ export function stripC2pa(b) {                          // 去掉 JPEG 里的 C2
     if (b[p] !== 0xFF) bad();
     while (b[p + 1] === 0xFF) p++;
     const m = b[p + 1];
-    if (m === 0xDA) return cat(...parts, b.subarray(q));
+    if (m === 0xDA) { parts.push(b.subarray(q)); return join(parts); }
     if (m === undefined || m === 0 || m === 1 || (m >= 0xD0 && m <= 0xD9) || p + 4 > b.length) bad();
     const n = (b[p + 2] << 8 | b[p + 3]) + 2;
     if (n < 4 || p + n > b.length) bad();
@@ -130,7 +132,8 @@ const FIELDS = ['name', 'user', 'place', 'phone', 'hwid', 'note', 'camera', 'ori
 // 不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。
 // 返回 { rec }、{ forged: 原因 } 或 { newer: true }（比这个网页新的版本写的）；没有记录返回 {}。
 export function findRecord(store) {
-  const ms = store.manifests || {}, seen = []; let label = store.active_manifest, rec = null;
+  const ms = store.manifests ?? {}, seen = []; let label = store.active_manifest, rec = null;
+  if (!isObj(ms) || !Object.values(ms).every(isObj)) return { forged: '清单的格式不对' };   // 没有清单：没有记录。写了但不是“名字 → 声明”的样子，或者哪个声明不是对象：格式不对
   while (typeof label === 'string' && label && Object.hasOwn(ms, label) && !seen.includes(label)) {
     seen.push(label); const got = (ms[label].assertions || []).filter(a => a.label === LABEL), ing = ms[label].ingredients || [];
     if (got.length) { if (got.length > 1) return { forged: '一个声明里有两条公开记录' }; rec = got[0].data; break; }

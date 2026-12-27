@@ -4,62 +4,62 @@
  "files": {
   "attack-ok.jpg": {
    "genuine": true,
-   "fingerprint": "cb47b67a9c653f6dab8e2ed859c167fb7f17d278dd345e8bd825551d5e07faf9",
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
    "pq": false
   },
   "attack-orphan.jpg": {
    "genuine": false,
-   "fingerprint": "cb47b67a9c653f6dab8e2ed859c167fb7f17d278dd345e8bd825551d5e07faf9",
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
    "pq": false
   },
   "attack-two-roots.jpg": {
    "genuine": false,
-   "fingerprint": "cb47b67a9c653f6dab8e2ed859c167fb7f17d278dd345e8bd825551d5e07faf9",
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
    "pq": false
   },
   "attack-odd-label.jpg": {
    "genuine": false,
-   "fingerprint": "cb47b67a9c653f6dab8e2ed859c167fb7f17d278dd345e8bd825551d5e07faf9",
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
    "pq": false
   },
   "attack-odd-label-trusted.jpg": {
    "genuine": false,
-   "fingerprint": "cb47b67a9c653f6dab8e2ed859c167fb7f17d278dd345e8bd825551d5e07faf9",
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
    "pq": false
   },
   "attack-odd-label-swap.jpg": {
    "genuine": false,
-   "fingerprint": "cb47b67a9c653f6dab8e2ed859c167fb7f17d278dd345e8bd825551d5e07faf9",
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
    "pq": false
   },
   "attack-ok-pq.jpg": {
    "genuine": true,
-   "fingerprint": "1dbf6d6b7d5ab00dc1e6a128de895a6960abc183169215b62014834fc20e1fec",
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
    "pq": true
   },
   "attack-orphan-pq.jpg": {
    "genuine": false,
-   "fingerprint": "1dbf6d6b7d5ab00dc1e6a128de895a6960abc183169215b62014834fc20e1fec",
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
    "pq": true
   },
   "attack-two-roots-pq.jpg": {
    "genuine": false,
-   "fingerprint": "1dbf6d6b7d5ab00dc1e6a128de895a6960abc183169215b62014834fc20e1fec",
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
    "pq": true
   },
   "attack-odd-label-pq.jpg": {
    "genuine": false,
-   "fingerprint": "1dbf6d6b7d5ab00dc1e6a128de895a6960abc183169215b62014834fc20e1fec",
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
    "pq": true
   },
   "attack-odd-label-trusted-pq.jpg": {
    "genuine": false,
-   "fingerprint": "1dbf6d6b7d5ab00dc1e6a128de895a6960abc183169215b62014834fc20e1fec",
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
    "pq": true
   },
   "attack-odd-label-swap-pq.jpg": {
    "genuine": false,
-   "fingerprint": "1dbf6d6b7d5ab00dc1e6a128de895a6960abc183169215b62014834fc20e1fec",
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
    "pq": true
   }
  }

@@ -94,6 +94,11 @@ def samples(d):                                         # [(情况, 文件, 网�
     tiny = b"\xff\xd8" + b"\xff\xe0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0" + b"\xff\xd9"       # 没有图像数据的 JPEG
     Path(j("tiny.jpg")).write_bytes(tiny)
     tiny_rec = dict(full, pq=dict(full["pq"], sig=S.b64(me.pq.sign(R.pq_message(tiny, com, S.time_hash(now), S.der(me.root))))))
+    # 头里有 14 万个段的文件（每段是 4 个字节的空注释）。第四轮验收查出来的：网页把这些段展开成函数的参数，段一多就撑爆调用栈，把对的第二签名说成不对
+    core = Path(j("core.jpg")).read_bytes()
+    many = core[:2] + b"\xff\xfe\x00\x02" * 140000 + core[2:]
+    Path(j("many.jpg")).write_bytes(many)
+    many_rec = dict(full, pq=dict(full["pq"], sig=S.b64(me.pq.sign(R.pq_message(many, com, S.time_hash(now), S.der(me.root))))))
     third = []
     for i, (what, src, record, opts, want) in enumerate((
             ("第二把钥匙那一段没写 sig 这一项", "core.jpg", dict(full, pq=less(full["pq"], "sig")), {}, {"untouched": True, "signerProven": True, "secondSignature": False}),
@@ -104,6 +109,7 @@ def samples(d):                                         # [(情况, 文件, 网�
             ("英文说明改了", "core.jpg", dict(full, time=dict(now, note_en="This time has been proven by a third party.")), {}, forged("公开记录的格式不对")),
             ("两句说明都没有", "core.jpg", dict(full, time=less(now, "note_zh", "note_en")), {}, forged("公开记录的格式不对")),
             ("没有图像数据的文件，带第二签名", "tiny.jpg", tiny_rec, {}, {"untouched": True, "signerProven": True, "secondSignature": False}),
+            ("头里有 14 万个段，第二签名是对的", "many.jpg", many_rec, {}, ok),
             ("证据包里的随机数不是 base64", "core.jpg", full, {"reveal": {"name": ["***", '"测试"'], "nobody": 5}}, {**ok, "revealed": [False, False]}),
             ("公布的指纹不是文字", "core.jpg", full, {"published": 5}, {**ok, "matchesPublished": None}))):
         name = "third%d.jpg" % i
@@ -188,7 +194,7 @@ def run(d):
     bad = ["清单“%s”应该是 %s，网页是 %s" % (c["name"], c["want"], g) for c, g in zip(doc["stores"], got["result"]["stores"]) if g != c["want"]]
     bad += ["signer“%s”应该%s，网页%s" % (c["name"], "认" if c["ok"] else "不认", "认了" if g else "没认") for c, g in zip(doc["signers"], got["result"]["signers"]) if g != c["ok"]]
     bad += ["去掉 C2PA 段“%s”应该是 %s，网页是 %s" % (c["name"], c["want"], g) for c, g in zip(doc["strips"], got["result"]["strips"]) if g != c["want"]]
-    assert len(got["result"]["stores"]) == len(doc["stores"]) >= 140 and len(got["result"]["signers"]) == len(doc["signers"]) >= 70 and len(got["result"]["strips"]) == len(doc["strips"]) >= 30, "规矩：考题没考全"
+    assert len(got["result"]["stores"]) == len(doc["stores"]) >= 160 and len(got["result"]["signers"]) == len(doc["signers"]) >= 95 and len(got["result"]["strips"]) == len(doc["strips"]) >= 30, "规矩：考题没考全"
     assert not bad, "；".join(bad[:6])
     print("通过  找记录、signer、去掉 C2PA 段的规矩：%d 份清单、%d 种 signer、%d 种文件头，和 rules.json 的答案一样" % (len(doc["stores"]), len(doc["signers"]), len(doc["strips"])), flush=True)
     print("通过  网页没有往外发任何请求；%d 种情况和 sign_demo.py 的结论相同" % len(cases))

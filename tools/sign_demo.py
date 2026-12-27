@@ -69,11 +69,13 @@ def root_shape(d):
                 and alg[2] == _ALG and sig[0] == 3 and sig[1][:1] == b"\0" and st == 0x30 and _uint(r, 49) and _uint(s_, 49))
     except (ValueError, IndexError):
         return False
+SIGNER_MOST = 4096                                       # signer 最多这么多个字符（UTF-16 的码元，三处数法一样：能过正则的只有 ASCII）
 def der(pem):
     """signer 必须是正好一张根证书的 PEM，除了空白一个字都不能多，证书是 root_shape() 说的那种。返回它的 DER；不是就抛 ValueError。
     为什么这么严：C2PA 的库读信任锚时不看标签，任何 -----BEGIN xxx----- 段都算一张证书。只数“BEGIN CERTIFICATE”有几个的话，
     别人在后面夹一段标签不一样的，指纹照旧算第一张，信任锚却两张都认，等于谁都能冒充。"""
-    m = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) else None
+    # 最长 SIGNER_MOST 个字符：这种根证书连空白不到一千个字符，再长的不用看，也免得有人塞几百万个字符进来拖垮验证的那一方
+    m = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) and len(pem) <= SIGNER_MOST else None
     if not m: raise ValueError("signer 不是正好一张证书")
     text = re.sub(r"[ \t\r\n]", "", m.group(1))            # 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
     try: d = base64.b64decode(text, validate=True)
@@ -175,7 +177,9 @@ def find_record(doc):
     不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。
     整个文件里都没有记录返回 None。这一串以外还有别的声明、一个声明里两条记录、格式不对，抛 ValueError；新版本写的抛 NewerRecord。
     手机端的 Record.find、网页的 findRecord 是同一个规矩，三处用 testdata/attacks/rules.json 对过。"""
-    ms, label, seen, hit = doc.get("manifests") or {}, doc.get("active_manifest"), [], None
+    ms, label, seen, hit = doc.get("manifests"), doc.get("active_manifest"), [], None
+    if ms is None: ms = {}                               # 没有清单：没有记录。写了但不是“名字 → 声明”的样子，或者哪个声明不是对象：格式不对
+    if not isinstance(ms, dict) or not all(isinstance(m, dict) for m in ms.values()): raise ValueError("清单的格式不对")
     records = lambda m: [a.get("data") for a in m.get("assertions") or [] if a.get("label") == LABEL]
     while isinstance(label, str) and label and label in ms and label not in seen:
         seen.append(label); got = records(ms[label])

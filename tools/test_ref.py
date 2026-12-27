@@ -31,6 +31,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ocam_ref as R  # noqa: E402
 
 TIMES = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 1
+_local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".local", "tmp")
+if os.path.isdir(_local):                               # 临时文件放进本文件夹的 .local/tmp；没有这个文件夹时（比如在 GitHub 上）才用系统的
+    os.environ.setdefault("TMPDIR", os.path.realpath(_local))
 TMP = tempfile.mkdtemp()
 atexit.register(shutil.rmtree, TMP, True)                # 跑完把临时文件夹删掉
 K = R.derive(R.FAKE_TEST_RECOVERY_KEY)                  # 假的恢复密钥（字节 0 到 15），只用于测试
@@ -394,7 +397,7 @@ def forgeries():                                        # 已知的伪造办法�
         assert f["genuine"] and got["没改过"] and got["签名者属实"] and got["和公布的指纹一致"] and got.get("第二签名", None) in ((True,) if f["pq"] else (None,)), "%s：%s" % (name, got)
     # 两条规矩（找哪条记录、signer 怎么写才认）：照 testdata/attacks/rules.json 考。这份考题手机端和网页也在考，三处的结论必须相同
     doc = json.load(open(os.path.join(stored, "rules.json"), encoding="utf-8"))
-    assert len(doc["stores"]) >= 140 and len(doc["signers"]) >= 70 and len(doc["strips"]) >= 30, "rules.json 里的考题少了"
+    assert len(doc["stores"]) >= 160 and len(doc["signers"]) >= 95 and len(doc["strips"]) >= 30, "rules.json 里的考题少了"
     bad = attacks.check_rules(doc)
     assert not bad, "；".join(bad[:5])
     fresh = attacks.rules(attacks.rules_pem())       # 仓库里存的那一份没有落后于 attacks.py 里写的（证书每次不同，只比题目和答案）
@@ -481,7 +484,7 @@ SIGN_MUTANTS = [
     ("时区差多少都认", " or int(m.group(9)) > 59 or int(m.group(8)) * 60 + int(m.group(9)) > 18 * 60", ""),
     ("手机时间后面多出字也认", 'm = PHONE_TIME.fullmatch(t["phone"])', 'm = PHONE_TIME.match(t["phone"])'),
     ("核对时间不查格式", "if x is not None and not (m and real_time(*(int(v) for v in m.groups()))): return False", "if x is not None and not isinstance(x, str): return False"),
-    ("signer 只数 BEGIN CERTIFICATE 有几个", r'm = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) else None',
+    ("signer 只数 BEGIN CERTIFICATE 有几个", r'm = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) and len(pem) <= SIGNER_MOST else None',
      r'm = re.search(r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----", pem) if isinstance(pem, str) and pem.count("BEGIN CERTIFICATE") == 1 else None'),
     ("signer 前后别的空白也当空白", r'-----END CERTIFICATE-----[ \t\r\n]*", pem)', r'-----END CERTIFICATE-----\s*", pem)'),
     ("signer 的 base64 有第二种写法也认", 'if b64(d) != text or not root_shape(d): raise ValueError("signer 不是正好一张证书")', 'if not root_shape(d): raise ValueError("signer 不是正好一张证书")'),
@@ -510,6 +513,22 @@ SIGN_MUTANTS = [
     ("证书：扩展项外面那一层的标记不查", "and ext[0] == 0xA3 and et == 0x30 ", "and et == 0x30 "),
     ("证书：签名里的两个数不查", " and _uint(r, 49) and _uint(s_, 49)", ""),
     ("证书：签名那一段有不用的位也认", ' and sig[1][:1] == b"\\0"', ""),
+    ("证书：最外面那一层的标签不查", "return (t == 0x30 and tbs[0] == 0x30 and ", "return (tbs[0] == 0x30 and "),
+    ("证书：待签内容那一层的标签不查", "t == 0x30 and tbs[0] == 0x30 and ver", "t == 0x30 and ver"),
+    ("证书：有效期那一层的标签不查", "and valid[0] == 0x30 and _when(t1)", "and _when(t1)"),
+    ("证书：扩展项里面那一层的标签不查", "and ext[0] == 0xA3 and et == 0x30 ", "and ext[0] == 0xA3 "),
+    ("证书：签名里那一对数外面的标签不查", " and st == 0x30 and _uint(r, 49)", " and _uint(r, 49)"),
+    ("证书：两位年份的写法也收三位、四位", 'rb"([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z" if t == 0x17', 'rb"([0-9]{2,4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})Z" if t == 0x17'),
+    ("signer 多长都收", " and len(pem) <= SIGNER_MOST", ""),
+    ("signer 的上限多一个字符", "len(pem) <= SIGNER_MOST", "len(pem) <= SIGNER_MOST + 1"),
+    ("清单不是对象只当没有", 'if not isinstance(ms, dict) or not all(isinstance(m, dict) for m in ms.values()): raise ValueError("清单的格式不对")', "if not isinstance(ms, dict): ms = {}"),
+    ("清单里的声明不是对象就跳过", 'if not isinstance(ms, dict) or not all(isinstance(m, dict) for m in ms.values()): raise ValueError("清单的格式不对")', "ms = {k: m for k, m in ms.items() if isinstance(m, dict)}"),
+    ("时间说明：中文那句去掉首尾空白再比", 't.get("note_zh") == NOTE_ZH and', 'str(t.get("note_zh")).strip() == NOTE_ZH and'),
+    ("时间说明：英文那句去掉首尾空白再比", 'and t.get("note_en") == NOTE_EN', 'and str(t.get("note_en")).strip() == NOTE_EN'),
+    ("时间说明：两句都先归一（NFKC）再比", 'return t.get("note_zh") == NOTE_ZH and t.get("note_en") == NOTE_EN',
+     'return all(__import__("unicodedata").normalize("NFKC", str(t.get(k))) == __import__("unicodedata").normalize("NFKC", v) for k, v in (("note_zh", NOTE_ZH), ("note_en", NOTE_EN)))'),
+    ("时间说明：英文那句不分大小写", 'and t.get("note_en") == NOTE_EN', 'and str(t.get("note_en")).lower() == NOTE_EN.lower()'),
+    ("时间说明：看不见的字去掉再比", 't.get("note_zh") == NOTE_ZH and', 'str(t.get("note_zh")).replace("\\u200b", "").replace("\\ufeff", "") == NOTE_ZH and'),
     ("时间说明：中文那句不查", 'return t.get("note_zh") == NOTE_ZH and t.get("note_en") == NOTE_EN', 'return t.get("note_en") == NOTE_EN'),
     ("时间说明：英文那句不查", 'return t.get("note_zh") == NOTE_ZH and t.get("note_en") == NOTE_EN', 'return t.get("note_zh") == NOTE_ZH'),
     ("没写核对时间的记录读不了", 't.get("os_network") or "", t.get("gnss") or ""', 't["os_network"] or "", t["gnss"] or ""'),

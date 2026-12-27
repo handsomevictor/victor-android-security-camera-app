@@ -121,7 +121,11 @@ object Record {
      * 没有记录返回 null；这一串以外还有别的声明、一个声明里两条记录、格式不对，抛 IllegalArgumentException。
      */
     fun find(store: JSONObject): JSONObject? {
-        val manifests = store.optJSONObject("manifests") ?: return null
+        // 没有清单：没有记录。写了但不是“名字 → 声明”的样子，或者哪个声明不是对象：格式不对
+        val all = store.opt("manifests")
+        if (all == null || all == JSONObject.NULL) return null
+        val manifests = all as? JSONObject ?: throw IllegalArgumentException("清单的格式不对")
+        require(manifests.keys().asSequence().all { manifests.opt(it) is JSONObject }) { "清单的格式不对" }
         val seen = LinkedHashSet<String>()
         var label: String? = (store.opt("active_manifest") as? String)?.ifEmpty { null }
         var record: JSONObject? = null
@@ -182,6 +186,8 @@ object Record {
     /** 记录是比这一版更新的 App 写的。不是伪造，只是这一版读不了，要分开说。 */
     class NewerRecord : IllegalArgumentException("公开记录是新版本写的，这一版读不了")
 
+    const val SIGNER_MOST = 4096                                        // signer 最多这么多个字符
+
     // 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
     private val ONE_CERT = Regex("[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*")
 
@@ -192,7 +198,8 @@ object Record {
      * 交给库当信任锚的，永远是拿这里返回的 DER 重新写出来的那一份（[Certs.pem]），不是记录里的原文。
      */
     fun signerDer(signer: String): ByteArray {
-        val m = ONE_CERT.matchEntire(signer) ?: throw IllegalArgumentException("signer 不是正好一张证书")
+        // 最长 SIGNER_MOST 个字符，和 sign_demo.py 一样：这种根证书连空白不到一千个字符，再长的不用看
+        val m = (if (signer.length <= SIGNER_MOST) ONE_CERT.matchEntire(signer) else null) ?: throw IllegalArgumentException("signer 不是正好一张证书")
         val text = m.groupValues[1].filterNot { it in " \t\r\n" }
         val der = try { Base64.getDecoder().decode(text) } catch (e: IllegalArgumentException) { throw IllegalArgumentException("signer 不是正好一张证书") }
         // base64 不能有第二种写法；证书要是这个 App 做出来的那种，后面不能跟着别的字节

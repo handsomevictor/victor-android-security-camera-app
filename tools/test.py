@@ -30,7 +30,7 @@ def git(*a, env=None):
 
 
 def tree():                                             # 现在这一刻所有文件的指纹，包括还没提交的；提交以后不会变
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(dir=LOCAL / "tmp" if (LOCAL / "tmp").is_dir() else None) as t:      # 放在本文件夹里；没有 .local 时（GitHub 上）用系统的
         env = {**os.environ, "GIT_INDEX_FILE": t + "/index"}
         git("read-tree", "HEAD", env=env)
         git("add", "-A", env=env)

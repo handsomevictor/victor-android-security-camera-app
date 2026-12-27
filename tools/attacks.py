@@ -224,6 +224,17 @@ def rules(pem):
         ("清单里的先后顺序不算数", st("C", C=up("B"), B=up("A"), A=has(rec())), "A"),
         ("别的软件签的，没有记录", st("A", A=up()), "none"),
         ("空的", {}, "none"),
+        ("清单是 null", {"manifests": None, "active_manifest": "A"}, "none"),
+        # 清单要是“名字 → 声明”，每个声明要是对象。C2PA 的库写不出别的样子，三处也要说得一样
+        ("清单是数组，里面有记录", {"manifests": [has(rec())], "active_manifest": "A"}, "forged"),
+        ("清单是空的数组", {"manifests": [], "active_manifest": "A"}, "forged"),
+        ("清单是文字", {"manifests": "A", "active_manifest": "A"}, "forged"),
+        ("清单是 0", {"manifests": 0}, "forged"),
+        ("清单是 false", {"manifests": False}, "forged"),
+        ("当前声明是 null", st("A", A=None), "forged"),
+        ("当前声明是数组", st("A", A=[has(rec())]), "forged"),
+        ("别的软件签的，旁边有一个声明是文字", st("A", A=up(), X="x"), "forged"),
+        ("别的软件签的，旁边有一个声明是数组", st("A", A=up(), X=[]), "forged"),
         ("绕圈，哪里都没有记录", st("B", A=up("B"), B=up("A")), "none"),
         ("多塞一个声明，放在前面", st("A", X=has(fake), A=has(rec())), "forged"),
         ("多塞一个声明，放在后面", st("A", A=has(rec()), X=has(fake)), "forged"),
@@ -354,6 +365,18 @@ def rules(pem):
         ("英文说明改了一个词", when(note_en=S.NOTE_EN.replace("does not prove", "proves")), "forged"),
         ("没有英文说明", when(note_en=...), "forged"),
         ("两句说明对调", when(note_zh=S.NOTE_EN, note_en=S.NOTE_ZH), "forged"),
+        # 说明要一字不差：只差空白、只差写法（全角半角、看不见的字）也不行，免得哪一处先“整理”一下再比
+        ("中文说明后面多一个空格", when(note_zh=S.NOTE_ZH + " "), "forged"),
+        ("中文说明前面多一个换行", when(note_zh="\n" + S.NOTE_ZH), "forged"),
+        ("中文说明的逗号写成半角", when(note_zh=S.NOTE_ZH.replace("，", ",")), "forged"),
+        ("中文说明中间夹一个看不见的字", when(note_zh=S.NOTE_ZH[:4] + "\u200b" + S.NOTE_ZH[4:]), "forged"),
+        ("中文说明前面有一个 BOM", when(note_zh=bom + S.NOTE_ZH), "forged"),
+        ("英文说明后面多一个换行", when(note_en=S.NOTE_EN + "\n"), "forged"),
+        ("英文说明前面多一个空格", when(note_en=" " + S.NOTE_EN), "forged"),
+        ("英文说明的第一个字母写成全角", when(note_en="\uff34" + S.NOTE_EN[1:]), "forged"),
+        ("英文说明的撇号换成弯的", when(note_en=S.NOTE_EN.replace("'", "\u2019")), "forged"),
+        ("英文说明全部小写", when(note_en=S.NOTE_EN.lower()), "forged"),
+        ("英文说明是数组", when(note_en=[S.NOTE_EN]), "forged"),
         ("时间说明里多出不认识的项", when(later="x"), "A"),
         ("记录里多出不认识的项", one(rec(box="AAAA", later={"a": 1})), "A"),
         ("记录是文字", one("x"), "forged"),
@@ -383,14 +406,16 @@ def rules(pem):
     (_, pair, _), = S._tlv(sig[1][1:])
     r, s_ = S._tlv(pair)
 
-    def cert(change=None, alg=alg[2], sig=sig[2], extra=b"", tail=b""):                             # change：{第几项: 换成什么}
+    def cert(change=None, alg=alg[2], sig=sig[2], extra=b"", tail=b"", top=0x30, body=0x30):        # change：{第几项: 换成什么}；top、body：最外层和待签内容的标签
         mine = [(change or {}).get(i, x) for i, x in enumerate(parts)]
-        return block("CERTIFICATE", base64.b64encode(enc(0x30, enc(0x30, b"".join(mine) + extra) + alg + sig) + tail).decode())
+        return block("CERTIFICATE", base64.b64encode(enc(top, enc(body, b"".join(mine) + extra) + alg + sig) + tail).decode())
     assert base64.b64decode("".join(cert().splitlines()[1:-1])) == d, "拆开再拼回去，应该和原来一字不差"
     serial = S._tlv(parts[1])[0][1]
     ext = lambda items: enc(0xA3, enc(0x30, b"".join(items)))                                       # noqa: E731
     null_alg = bytes.fromhex("300c06082a8648ce3d0403030500")
-    sig_of = lambda r_, s2, unused=b"\0", more=b"": enc(3, unused + enc(0x30, r_ + s2 + more))      # noqa: E731
+    sig_of = lambda r_, s2, unused=b"\0", more=b"", tag=0x30: enc(3, unused + enc(tag, r_ + s2 + more))      # noqa: E731
+    span = S._tlv(parts[4])[0][1]                                                                   # 有效期里面的两个时间
+    late = enc(0x18, b"20510817000000Z")
     shapes = [
         ("证书：有效期写成手机端那样，2000 年起、2051 年止", cert({4: enc(0x30, enc(0x17, b"000101000000Z") + enc(0x18, b"20510817000000Z"))}), True),
         ("证书：序号只有一个字节", cert({1: enc(2, b"\x05")}), True),
@@ -432,6 +457,17 @@ def rules(pem):
         ("证书：签名的数换成别的（样子对，验不过是后面的事）", cert(sig=sig_of(enc(2, b"\x01"), enc(2, b"\x02"))), True),
         ("证书：只有骨架", block("CERTIFICATE", base64.b64encode(enc(0x30, enc(0x30, enc(2, b"\x01") + enc(0x30, b"") * 5) + enc(0x30, b"") + enc(3, b"\0"))).decode()), False),
         ("证书：最外面的长度用了不是最短的写法", block("CERTIFICATE", base64.b64encode(b"\x30\x83\x00" + d[2:] if d[1] == 0x82 else d).decode()), False),
+        # 每一层的标签都要是“一串”（0x30）。换成“一组”（0x31），里面一个字节不动，也不认
+        ("证书：最外面那一层的标签不对", cert(top=0x31), False),
+        ("证书：待签内容那一层的标签不对", cert(body=0x31), False),
+        ("证书：有效期那一层的标签不对", cert({4: enc(0x31, span)}), False),
+        ("证书：扩展项里面那一层的标签不对", cert({7: enc(0xA3, enc(0x31, b"".join(exts)))}), False),
+        ("证书：签名里那一对数外面的标签不对", cert(sig=sig_of(r[2], s_[2], tag=0x31)), False),
+        # 时间的两种写法各有各的长度，不能串着用
+        ("证书：两位年份的那种标签，里面写了四位年份", cert({4: enc(0x30, enc(0x17, b"20000101000000Z") + late)}), False),
+        ("证书：两位年份的那种标签，里面写了三位年份", cert({4: enc(0x30, enc(0x17, b"0000101000000Z") + late)}), False),
+        ("证书：四位年份的那种标签，里面写了两位年份", cert({4: enc(0x30, enc(0x17, b"000101000000Z") + enc(0x18, b"510817000000Z"))}), False),
+        ("证书：时间后面多一个 Z", cert({4: enc(0x30, enc(0x17, b"000101000000ZZ") + late)}), False),
         ("证书：后面多一个字节", cert(tail=b"\0"), False),
         ("证书：后面多跟完整的一项", cert(tail=bytes.fromhex("0500")), False),
         ("证书：后面再跟一张一样的", cert(tail=d), False),
@@ -441,6 +477,10 @@ def rules(pem):
         ("标准写法", pem, True),
         ("换行是 CRLF", pem.replace("\n", "\r\n"), True),
         ("前后有空白", "\n \t " + pem + "\r\n\n", True),
+        ("后面垫空白，正好 %d 个字符" % S.SIGNER_MOST, pem + " " * (S.SIGNER_MOST - len(pem)), True),
+        ("后面垫空白，多出一个字符", pem + " " * (S.SIGNER_MOST - len(pem) + 1), False),
+        ("base64 中间垫空白，多出一个字符", head + "\n" + body[:30] + " " * (S.SIGNER_MOST + 1 - len(head + body + tail) - 3) + body[30:] + "\n" + tail + "\n", False),
+        ("base64 中间垫空白，正好 %d 个字符" % S.SIGNER_MOST, head + "\n" + body[:30] + " " * (S.SIGNER_MOST - len(head + body + tail) - 3) + body[30:] + "\n" + tail + "\n", True),
         ("base64 中间有空格和制表符", head + "\n" + body[:30] + " \t" + body[30:] + "\n" + tail, True),
         ("前面有一个不换行空格", nbsp + pem, False),
         ("前面有一个 BOM", bom + pem, False),
