@@ -7,7 +7,71 @@ const LABEL = 'app.ocam.record', utf8 = s => new TextEncoder().encode(s);
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
 const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
 const u16 = n => new Uint8Array([n >> 8, n & 255]), u32 = n => new Uint8Array([n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255]);
-const pemToDer = p => unb64(p.replace(/-----[^-]+-----|\s/g, ''));
+const b64 = b => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); };
+// 记录里的 signer 必须是正好一张证书的 PEM，除了空白一个字都不能多。返回这张证书的 DER，不是就返回 null。和 sign_demo.py 的 der() 一样。
+// 为什么这么严：C2PA 的库读信任锚时不看标签，任何 -----BEGIN xxx----- 段都算一张证书；只数“BEGIN CERTIFICATE”有几个，夹一段换了标签的就混过去了。
+export function signerDer(signer) {
+  // 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
+  const m = typeof signer === 'string' && /^[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*$/.exec(signer);
+  if (!m) return null;
+  const text = m[1].replace(/[ \t\r\n]/g, ''); let der;
+  try { der = unb64(text); } catch { return null; }
+  return b64(der) === text && looksLikeCert(der) ? der : null;                              // base64 不能有第二种写法；证书后面不能跟着别的字节
+}
+// DER 里一层的各项：[标签, 内容]。长度写法不标准、对不上，返回 null
+function derItems(b) {
+  const out = []; let p = 0;
+  while (p < b.length) {
+    if (p + 2 > b.length) return null;
+    const tag = b[p]; let n = b[p + 1], head = 2;
+    if (n >= 0x80) {
+      const k = n - 0x80; if (k < 1 || k > 3 || p + 2 + k > b.length || b[p + 2] === 0) return null;
+      n = 0; for (let i = 0; i < k; i++) n = n * 256 + b[p + 2 + i];
+      if (n < 0x80) return null; head += k;
+    }
+    if (p + head + n > b.length) return null;
+    out.push([tag, b.subarray(p + head, p + head + n)]); p += head + n;
+  }
+  return out;
+}
+// 网页没有带解析证书的库，这里只查 X.509 的骨架：整段是一个 SEQUENCE，里面是 待签的内容、算法、签名 三项，待签的内容里该有的几项都在。
+// 比手机端和参考代码松（它们会把证书整个解析一遍）；骨架对、里面不对的，交给 C2PA 的库时会被拒绝，下面按伪造算
+function looksLikeCert(der) {
+  const top = derItems(der); if (!top || top.length !== 1 || top[0][0] !== 0x30) return false;
+  const parts = derItems(top[0][1]); if (!parts || parts.length !== 3 || parts[0][0] !== 0x30 || parts[1][0] !== 0x30 || parts[2][0] !== 0x03) return false;
+  const tbs = derItems(parts[0][1]); if (!tbs) return false;
+  const want = [0x02, 0x30, 0x30, 0x30, 0x30, 0x30], got = tbs.map(x => x[0]).slice(tbs[0]?.[0] === 0xa0 ? 1 : 0);
+  return want.every((t, i) => got[i] === t);            // 序号、算法、签发者、有效期、主体、公钥
+}
+const CLOCK = '([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})';
+const PHONE_TIME = new RegExp('^' + CLOCK + '([+-])([0-9]{2}):([0-9]{2})$'), UTC_TIME = new RegExp('^' + CLOCK + 'Z$');   // 手机时间到秒、带时区；另外两个到秒、UTC
+const real = m => {                                     // 真有这一天、这一刻
+  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number), days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= days[mo - 1] && h <= 23 && mi <= 59 && sec <= 59;
+};
+const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+// 时间说明的格式对不对。每一项的写法都是定死的，和 sign_demo.py 的 good_time()、手机端的 TimeStatement.parse 是同一个规矩
+export function goodTime(t) {
+  if (!isObj(t) || t.source !== 'phone_clock' || t.changeable !== true || typeof t.phone_auto !== 'boolean' || typeof t.phone !== 'string') return false;
+  const m = PHONE_TIME.exec(t.phone);
+  if (!m || !real(m) || +m[9] > 59 || +m[8] * 60 + +m[9] > 18 * 60) return false;         // 时区最多差 18 小时
+  return [t.os_network, t.gnss].every(x => x == null || (typeof x === 'string' && !!UTC_TIME.exec(x) && real(UTC_TIME.exec(x))));
+}
+// 记录里的 base64 只认标准写法（有补位、没有空白），解出来的长度要正好。不是就返回 null
+function raw(text, size) {
+  if (typeof text !== 'string') return null;
+  let b; try { b = unb64(text); } catch { return null; }
+  return b.length === size && b64(b) === text ? b : null;
+}
+const PQ_PUB = 1952, PQ_SIG = 3309;                     // ML-DSA-65 的公钥和签名有多少字节
+// 公开记录里每一项的类型、写法、长度都对。和 sign_demo.py 的 good_record()、手机端的 Record.good 是同一个规矩
+function goodRecord(rec) {
+  if (!Array.isArray(rec.commitments) || rec.commitments.length !== 8 || !rec.commitments.every(c => raw(c, 32))) return false;
+  if (rec.pq != null && !(isObj(rec.pq) && rec.pq.alg === 'ML-DSA-65' && raw(rec.pq.pub, PQ_PUB) && (rec.pq.sig == null || raw(rec.pq.sig, PQ_SIG)))) return false;
+  return goodTime(rec.time);
+}
+// 交给 C2PA 的库当信任锚的，永远是用 DER 重新写出来的这一份，不是记录里的原文
+const rootPem = der => '-----BEGIN CERTIFICATE-----\n' + b64(der).replace(/(.{64})/g, '$1\n').trimEnd() + '\n-----END CERTIFICATE-----\n';
 let sdk;
 
 async function read(blob, type, trust) {
@@ -32,31 +96,51 @@ const commit = (r, name, val) => sha256(cat(new Uint8Array([1]), r, u16(utf8(nam
 const FIELDS = ['name', 'user', 'place', 'phone', 'hwid', 'note', 'camera', 'origin'];
 
 // 公开记录只认一条：在当前声明里，或者在当前声明经 parentOf 一路指到的那个声明里（补时间戳会在外面再套一层）。和 sign_demo.py 的 find_record() 一样。
-// 不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。返回 { rec } 或 { forged: 原因 }；没有记录返回 {}。
+// 不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。
+// 返回 { rec }、{ forged: 原因 } 或 { newer: true }（比这个网页新的版本写的）；没有记录返回 {}。
 export function findRecord(store) {
   const ms = store.manifests || {}, seen = []; let label = store.active_manifest, rec = null;
-  while (label && Object.hasOwn(ms, label) && !seen.includes(label)) {
+  while (typeof label === 'string' && label && Object.hasOwn(ms, label) && !seen.includes(label)) {
     seen.push(label); const got = (ms[label].assertions || []).filter(a => a.label === LABEL), ing = ms[label].ingredients || [];
     if (got.length) { if (got.length > 1) return { forged: '一个声明里有两条公开记录' }; rec = got[0].data; break; }
     label = ing.length === 1 && ing[0].relationship === 'parentOf' ? ing[0].active_manifest : null;
   }
   if (!rec) return Object.values(ms).some(m => (m.assertions || []).some(a => a.label === LABEL)) ? { forged: '公开记录不在签名管着的声明里' } : {};
   if (Object.keys(ms).length !== seen.length) return { forged: '照片里有多余的声明' };
-  if (rec.v !== 1 || !Array.isArray(rec.commitments) || rec.commitments.length !== 8) return { forged: '公开记录的格式不对' };
-  if (typeof rec.signer !== 'string' || (rec.signer.match(/BEGIN CERTIFICATE/g) || []).length !== 1) return { forged: 'signer 里只能有一张证书' };   // 多放一张的话，信任锚两张都认，等于谁都能冒充
+  if (!isObj(rec) || typeof rec.v !== 'number') return { forged: '公开记录的格式不对' };
+  if (rec.v > 1) return { newer: true };
+  if (rec.v !== 1 || !goodRecord(rec)) return { forged: '公开记录的格式不对' };
   return { rec };
+}
+// 照 testdata/attacks/rules.json 考一遍，返回这个网页的结论。只给自动测试用：手机端、参考代码考的是同一份
+export function rulesVerdicts(doc) {
+  const one = s => { let r; try { r = findRecord(s); } catch { return 'forged'; } return r.forged ? 'forged' : r.newer ? 'newer' : r.rec ? r.rec.x : 'none'; };
+  return { stores: doc.stores.map(c => one(c.store)), signers: doc.signers.map(c => !!signerDer(c.signer)) };
 }
 
 // published：你公布的指纹；tsaRoots：认可的时间戳机构根证书（PEM）；reveal：证据包里的 record.json，{项目: [随机数 base64, 内容]}
-export async function verify(file, { published = null, tsaRoots = null, reveal = null } = {}) {
+// 不管文件里写了什么，都只给出结论，不抛异常：外来的文件什么样的都有。中途出了没料到的错，按不可信算
+export async function verify(file, opts = {}) {
+  try { return await check(file, opts); } catch { return { signed: true, untouched: false, signerProven: false, forged: '签名读不出来' }; }
+}
+async function check(file, { published = null, tsaRoots = null, reveal = null } = {}) {
   const type = file.type || 'image/jpeg'; let store = null;
   try { store = await read(file, type, tsaRoots ? { tsaTrust: { trustAnchors: tsaRoots } } : {}); } catch { /* 没有签名 */ }
-  const all = store ? Object.values(store.manifests) : [], { rec, forged } = store ? findRecord(store) : {};
+  const all = store ? Object.values(store.manifests) : []; let found;
+  try { found = store ? findRecord(store) : {}; } catch { found = { forged: '清单的格式不对' }; }
+  const { rec, forged, newer } = found;
   if (forged) return { signed: true, untouched: false, signerProven: false, forged };       // 伪造的：里面写的时间、指纹一概不显示
+  if (newer) return { signed: true, untouched: false, signerProven: false, newer: true };   // 新版本写的，这个网页读不了；不是伪造，也不能说没问题
   if (!rec) return { signed: false };
-  const root = pemToDer(rec.signer), pub = rec.pq ? unb64(rec.pq.pub) : null, fp = fingerprint(root, pub), commitments = rec.commitments.map(unb64);
+  const pub = rec.pq ? unb64(rec.pq.pub) : null, commitments = rec.commitments.map(unb64), root = signerDer(rec.signer);     // 写法和长度 findRecord 已经查过
+  const badSigner = { signed: true, untouched: false, signerProven: false, forged: 'signer 不是正好一张证书' };
+  if (!root) return badSigner;
+  const fp = fingerprint(root, pub);
   const out = { signed: true, untouched: store.validation_state !== 'Invalid', fingerprint: fp, matchesPublished: published === null ? null : fp === published.trim().toLowerCase(), time: rec.time };
-  out.signerProven = (await read(file, type, { trust: { userAnchors: rec.signer } })).validation_state === 'Trusted';   // 拿照片自带的根证书再验一遍，贴别人的证书会在这里露馅
+  let again;                                              // 拿照片自带的根证书再验一遍，贴别人的证书会在这里露馅
+  try { again = await read(file, type, { trust: { userAnchors: rootPem(root) } }); } catch { return badSigner; }           // 库不认这张证书：骨架对、里面不对
+  if (!again) return badSigner;
+  out.signerProven = again.validation_state === 'Trusted';
   if (rec.pq?.sig) {
     try {
       const core = stripC2pa(new Uint8Array(await file.arrayBuffer())), msg = cat(utf8('ocam/pq/1'), sha256(core), ...commitments, timeHash(rec.time), sha256(root));

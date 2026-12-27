@@ -263,29 +263,45 @@ class SignOnDeviceTest {
 
         // 身份文件读得进来、但里面的证书被改过：哪怕只差一个字节，指纹就不是原来公布的那个了。
         // 不能悄悄接着用，也不能从此卡住：当成原来那一套没了，重新生成，留下记号
-        for ((what, spoil) in listOf<Pair<String, (JSONObject) -> Unit>>(
-            "根证书是一堆乱码" to { o -> o.put("root", Base64.getEncoder().encodeToString(ByteArray(300) { 7 })) },
-            "根证书的签名里改了一个字节" to { o -> o.put("root", Base64.getEncoder().encodeToString(Base64.getDecoder().decode(o.getString("root")).also { it[it.size - 5] = (it[it.size - 5].toInt() xor 1).toByte() })) },
-            "签名证书换成了根证书" to { o -> o.put("leaf", o.getString("root")) },
-            "证书是别的钥匙的" to { o -> looseIdentity().certs.let { c -> o.put("root", Base64.getEncoder().encodeToString(c.root.encoded)).put("leaf", Base64.getEncoder().encodeToString(c.leaf.encoded)) } },
-            "第二把公钥没了" to { o -> o.put("pq_pub", JSONObject.NULL) },
+        // 钥匙库里的钥匙没了、身份文件还在（比如只恢复了文件）：一样，重新生成，留下记号
+        val keystore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val b64 = { x: ByteArray -> Base64.getEncoder().encodeToString(x) }
+        class Case(val what: String, val applies: (Identity) -> Boolean = { true }, val spoil: (JSONObject) -> Unit)
+        var ran = 0
+        for (c in listOf(
+            Case("根证书是一堆乱码") { o -> o.put("root", b64(ByteArray(300) { 7 })) },
+            Case("根证书的签名里改了一个字节") { o -> o.put("root", b64(Base64.getDecoder().decode(o.getString("root")).also { it[it.size - 5] = (it[it.size - 5].toInt() xor 1).toByte() })) },
+            Case("签名证书换成了根证书") { o -> o.put("leaf", o.getString("root")) },
+            Case("证书是别的钥匙的") { o -> looseIdentity().certs.let { c -> o.put("root", b64(c.root.encoded)).put("leaf", b64(c.leaf.encoded)) } },
+            Case("第二把公钥没了", { it.pqPub != null }) { o -> o.put("pq_pub", JSONObject.NULL) },
+            Case("第二把公钥换成了别人的", { it.pqPub != null }) { o -> o.put("pq_pub", b64(SoftPq.generate().pub)) },
+            Case("包起来的第二把私钥坏了一个字节", { it.pqWhere == Where.WRAPPED }) { o ->
+                o.put("pq_wrapped", b64(Base64.getDecoder().decode(o.getString("pq_wrapped")).also { it[it.size - 20] = (it[it.size - 20].toInt() xor 1).toByte() }))
+            },
+            Case("钥匙库里的第一把钥匙没了") { keystore.deleteEntry("ocamtest.c.sign.ec") },
+            Case("钥匙库里加密用的钥匙没了", { it.pqWhere == Where.WRAPPED }) { keystore.deleteEntry("ocamtest.c.wrap") },
+            Case("钥匙库里的第二把钥匙没了", { it.pqWhere == Where.KEYSTORE || it.pqWhere == Where.STRONGBOX }) { keystore.deleteEntry("ocamtest.c.sign.pq") },
         )) {
+            val what = c.what
             val v = vault("c")
             val first = v.identity()
             val f = File(app.filesDir, "test-c/keys/identity.json")
-            if (what.startsWith("第二把") && first.pqPub == null) continue
-            f.writeText(JSONObject(f.readText()).also(spoil).toString())
+            if (!c.applies(first)) continue
+            if (what.startsWith("钥匙库里")) assertTrue("$what：对照，删之前钥匙要在", listOf("sign.ec", "wrap", "sign.pq").any { keystore.containsAlias("ocamtest.c.$it") })
+            f.writeText(JSONObject(f.readText()).also(c.spoil).toString())
             val next = vault("c", fresh = false)
             val second = next.identity()                                // 不能抛异常：卡住就再也签不了名
             assertNotEquals(what, first.fingerprint, second.fingerprint)
             assertTrue("$what：没留下“签名身份换过”的记号", next.lost)
             assertTrue(what, C2pa.verify(seal(second).bytes, work).ok)
             assertEquals(what, second.fingerprint, vault("c", fresh = false).identity().fingerprint)        // 换过以后就稳定了
+            ran++
         }
+        assertTrue("只考到 $ran 种，少了", ran >= 8)
         for (n in listOf("k", "soft", "c")) vault(n).wipe()
     }
 
-    /** 第 3 步验收时发现的两种伪造办法。样张是 tools/attacks.py 用参考代码做的，在 testdata/attacks/。 */
+    /** 第 3 步验收时发现的三种伪造办法。样张是 tools/attacks.py 用参考代码做的，在 testdata/attacks/。 */
     @Test fun knownForgeries_areRefused_andTheUntouchedOnesStillVerify() {
         val list = JSONObject(String(asset("attacks.json")))
         val files = list.getJSONObject("files")
@@ -308,7 +324,7 @@ class SignOnDeviceTest {
                 forged++
             }
         }
-        assertTrue("样张不全：对照 $genuine 张，伪造 $forged 张", genuine >= 2 && forged >= 4)
+        assertTrue("样张不全：对照 $genuine 张，伪造 $forged 张", genuine >= 2 && forged >= 10)
         assertEquals(0, C2pa.netAttempts.get())
     }
 
@@ -342,15 +358,79 @@ class SignOnDeviceTest {
             "pq 里没有公钥" to changed { it.put("pq", JSONObject().put("alg", "ML-DSA-65").put("sig", "AAAA")) },
             "记录是空的" to JSONObject(),
         )
+        val unsigned = ArrayList<String>()
         for ((what, record) in cases) {
-            val jpg = try { C2pa.embed(me, core, record, work) } catch (e: IOException) { continue }       // 库自己就不肯签的，不用管
-            refused(jpg, what)
+            val jpg = try { C2pa.embed(me, core, record, work) } catch (e: IOException) { unsigned += what; continue }       // 库自己就不肯签的，考不到
+            val e = refused(jpg, what)
+            // 新版本写的要分开说，别的都算伪造或者格式不对
+            assertEquals("$what：${e.message}", what == "版本是 2", e.message!!.contains("新版本") && !e.message!!.contains("伪造"))
         }
-        // 第二把公钥、第二签名的长度不对：读得进来，但第二签名判不对，整张不算数
-        for ((what, pq) in mapOf("公钥太短" to PqPart(ByteArray(10), ByteArray(SoftPq.SIG_BYTES)), "签名太短" to PqPart(me.pqPub!!, ByteArray(10)))) {
-            val v = C2pa.verify(C2pa.embed(me, core, Record.build(time, List(8) { Base64.getEncoder().encodeToString(ByteArray(32) { 1 }) }, me.certs.rootPem, pq), work), work)
-            assertEquals(what, false, v.pq)
-            assertFalse(what, v.ok)
+        assertEquals("这几种库不肯签，等于没考到；真是这样就把它们从表里拿掉，写明原因", emptyList<String>(), unsigned)
+
+        // 第二轮验收发现的：signer 里夹一段标签不是 CERTIFICATE 的证书。C2PA 的库读信任锚时不看标签，照样当一张证书。
+        // 这里就在手机上做一遍：攻击者 other 自己签，signer 写成“me 的证书 + 换了标签的自己的证书”
+        fun block(label: String, c: java.security.cert.X509Certificate) =
+            "-----BEGIN $label-----\n${Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(c.encoded)}\n-----END $label-----\n"
+        val mine = me.certs.rootPem
+        val theirs = other.certs.root
+        val odd = mapOf(
+            "后面夹一段 X" to mine + block("X", theirs),
+            "前面夹一段 X" to block("X", theirs) + mine,
+            "后面夹一段 TRUSTED CERTIFICATE" to mine + block("TRUSTED CERTIFICATE", theirs),
+            "后面夹一段 X509 CERTIFICATE" to mine + block("X509 CERTIFICATE", theirs),
+            "后面夹一段小写的 certificate" to mine + block("certificate", theirs),
+            "后面夹一段两个空格的" to mine + block(" CERTIFICATE", theirs),
+            "后面夹一段空标签的" to mine + block("", theirs),
+            "换行是 CRLF，后面夹一段 X" to (mine + block("X", theirs)).replace("\n", "\r\n"),
+            "自己的换成 X，攻击者的用正常写法" to block("X", me.certs.root) + other.certs.rootPem,
+            "后面跟着别的字" to other.certs.rootPem + "bye",
+            "前面有一个不换行空格" to "\u00a0" + other.certs.rootPem,
+        )
+        for ((what, signer) in odd) {
+            val e = refused(C2pa.embed(other, core, changed { it.put("signer", signer) }, work), what)
+            assertTrue("$what：${e.message}", e.message!!.startsWith("伪造的"))
+        }
+        // 对照：同一张证书，只是换行和前后的空白不一样，要认，指纹也不变
+        val plain = C2pa.verify(C2pa.embed(me, core, good, work), work)
+        for ((what, signer) in mapOf("换行是 CRLF" to mine.replace("\n", "\r\n"), "前后有空白" to "\n  $mine\n", "写成一行" to mine.replace("\n", "").replace("-----BEGIN CERTIFICATE-----", "-----BEGIN CERTIFICATE-----\n").replace("-----END", "\n-----END"))) {
+            val v = C2pa.verify(C2pa.embed(me, core, changed { it.put("signer", signer) }, work), work)
+            assertTrue(what, v.ok)
+            assertEquals(what, plain.fingerprint, v.fingerprint)
+        }
+        // 第二把公钥、第二签名的长度不对：不认
+        for ((what, pq) in mapOf("公钥太短" to PqPart(ByteArray(10), ByteArray(SoftPq.SIG_BYTES)), "签名太短" to PqPart(me.pqPub!!, ByteArray(10))))
+            refused(C2pa.embed(me, core, Record.build(time, List(8) { Base64.getEncoder().encodeToString(ByteArray(32) { 1 }) }, me.certs.rootPem, pq), work), what)
+        // 长度都对、签名不对：读得进来，第二签名判不对，整张不算数
+        val v = C2pa.verify(C2pa.embed(me, core, Record.build(time, List(8) { Base64.getEncoder().encodeToString(ByteArray(32) { 1 }) }, me.certs.rootPem, PqPart(me.pqPub!!, ByteArray(SoftPq.SIG_BYTES))), work), work)
+        assertEquals(false, v.pq)
+        assertFalse(v.ok)
+    }
+
+    /**
+     * 找记录、查每一项的格式、signer 怎么写才认：照 testdata/attacks/rules.json 考。
+     * 电脑上的单元测试、参考代码、网页考的是同一份；这里再考一遍，是因为手机上解析证书和 JSON 的是系统自己的库，和电脑上的不是同一个。
+     */
+    @Test fun rulesForRecordsAndSigners_areTheSameOnThePhone() {
+        val rules = JSONObject(String(asset("rules.json")))
+        val stores = rules.getJSONArray("stores")
+        val signers = rules.getJSONArray("signers")
+        assertTrue("考题少了", stores.length() >= 130 && signers.length() >= 35)
+        for (i in 0 until stores.length()) {
+            val c = stores.getJSONObject(i)
+            val got = try {
+                Record.find(c.getJSONObject("store")).let { if (it == null) "none" else it.getString("x") }
+            } catch (e: Record.NewerRecord) {
+                "newer"
+            } catch (e: IllegalArgumentException) {
+                "forged"
+            }
+            assertEquals(c.getString("name"), c.getString("want"), got)
+        }
+        for (i in 0 until signers.length()) {
+            val c = signers.getJSONObject(i)
+            val text = c.opt("signer") as? String ?: continue           // 不是文字的：读出来的那一步就当成空的了
+            val got = try { Record.signerDer(text); true } catch (e: IllegalArgumentException) { false }
+            assertEquals(c.getString("name"), c.getBoolean("ok"), got)
         }
     }
 

@@ -151,26 +151,28 @@ object C2pa {
         try {
             f.writeBytes(jpg)
             val first = read(f, null)
-            val record = try { Record.find(first) } catch (e: IllegalArgumentException) { throw IOException("伪造的：" + e.message, e) } ?: throw IOException("不是这个 App 签的")
-            val rootPem = record.getString("signer")
-            // 只能有正好一张根证书：多放一张的话，指纹只算第一张，信任锚却两张都认，等于谁都能冒充
-            val roots = try { Certs.fromPem(rootPem) } catch (e: java.security.cert.CertificateException) { throw IOException("公开记录的格式不对", e) }
-            if (roots.size != 1 || Regex("BEGIN CERTIFICATE").findAll(rootPem).count() != 1) throw IOException("伪造的：signer 里只能有一张证书")
-            val rootDer = roots[0].encoded
+            val record = try {
+                Record.find(first)
+            } catch (e: Record.NewerRecord) {
+                throw IOException(e.message, e)
+            } catch (e: IllegalArgumentException) {
+                throw IOException("伪造的：" + e.message, e)
+            } ?: throw IOException("不是这个 App 签的")
+            // 正好一张根证书，一个字都不能多；信任锚用它重新写出来的那一份，不用记录里的原文（原因见 Record.signerDer）
+            val rootDer = try { Record.signerDer(record.optString("signer")) } catch (e: IllegalArgumentException) { throw IOException("伪造的：" + e.message, e) }
             val intact = first.optString("validation_state") != "Invalid"
             // 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
-            val signerOk = read(f, rootPem).optString("validation_state") == "Trusted"
+            val signerOk = read(f, Certs.pem(rootDer)).optString("validation_state") == "Trusted"
+            // 记录里每一项的写法和长度，Record.find 已经查过了
             val pqJson = record.optJSONObject("pq")
             val time = TimeStatement.parse(record.getJSONObject("time"))
-            val d = Base64.getDecoder()
-            val pub = pqJson?.let { d.decode(it.getString("pub")) }
+            val pub = pqJson?.let { Record.raw(it.opt("pub"), SoftPq.PUB_BYTES) }
             val pq: Boolean? = when {
                 pqJson == null -> null
                 pqJson.isNull("sig") -> false                           // 照片里有第二把公钥，却没有第二签名：被人去掉了
                 else -> {
-                    val com = record.getJSONArray("commitments").let { a -> (0 until a.length()).map { d.decode(a.getString(it)) } }
-                    com.size == 8 && com.all { it.size == 32 } && pub!!.size == SoftPq.PUB_BYTES &&
-                        SoftPq.verify(pub, Record.pqMessage(Segments.stripC2pa(jpg), com, time.hash(), rootDer), d.decode(pqJson.getString("sig")))
+                    val com = record.getJSONArray("commitments").let { a -> (0 until a.length()).map { Record.raw(a.opt(it), 32) } }
+                    SoftPq.verify(pub!!, Record.pqMessage(Segments.stripC2pa(jpg), com, time.hash(), rootDer), Record.raw(pqJson.opt("sig"), SoftPq.SIG_BYTES))
                 }
             }
             return Verdict(intact, signerOk, pq, Record.fingerprint(rootDer, pub), time)

@@ -14,7 +14,7 @@
   f72.jpg    手机的钟调到 2020 年时签的（F7-2）
   info.json  指纹和时间说明
 这些文件缺一个都算没过（down.jpg 例外：设备没有第二签名时本来就没有它）。
-还会拿手机签的照片现做两种已知的伪造（tools/attacks.py），参考代码必须认得出。
+还会拿手机签的照片现做每一种已知的伪造（tools/attacks.py 的 FORGERIES），参考代码必须认得出。
 全部通过退出码是 0。只打印结论和哈希，不打印照片内容。
 """
 import base64
@@ -35,7 +35,7 @@ from c2pa import C2paError    # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 C2PATOOL = ROOT / ".local/tools/c2patool/c2patool"
 NOTE = "Time from phone clock; it can be changed. 时间来自手机时钟，可以被更改。"
-BROKEN = (C2paError, ValueError, KeyError)              # 文件被改坏到读不出来、被认出是伪造的，参考代码抛的就是这几种；别的错是脚本自己的毛病，不能当成“验不过”
+BROKEN = (C2paError, ValueError)                        # 文件被改坏到读不出来、被认出是伪造的，参考代码只抛这两种（sign_demo.check 的说明）；别的错是脚本自己的毛病，不能当成“验不过”
 problems, untested = [], []
 
 
@@ -165,7 +165,7 @@ def main(folder):
         for name, f in (("a.jpg", fp), ("nopq.jpg", info["fingerprint_nopq"])):
             if not (d / name).exists():
                 continue
-            for what, forge in (("多塞一个声明、里面放假记录", attacks.orphan), ("signer 里放两张证书", attacks.two_roots)):
+            for what, forge in attacks.FORGERIES:
                 (tmp / "forged.jpg").write_bytes(forge(d / name, tmp))
                 expect(refused(tmp / "forged.jpg", f), "伪造 %s：%s，参考代码认得出" % (name, what))
 

@@ -3,7 +3,7 @@
 # dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois", "jpeglib", "pillow"]
 # ///
 # sign_demo.py：签名、时间说明、可选的联网时间戳、验证。用法：python sign_demo.py photo.jpg [video.mp4]
-import base64, datetime, json, os, shutil, sys, tempfile
+import base64, datetime, json, os, re, shutil, sys, tempfile
 from c2pa import Builder, C2paBuilderIntent as I, C2paDigitalSourceType as S, C2paSigningAlg as A, Context, Reader, Settings, Signer
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -15,10 +15,19 @@ import ocam_ref as R
 
 LABEL = "app.ocam.record"                               # 标签别以 .v1 结尾，会被当成版本号去掉
 b64 = lambda b: base64.b64encode(b).decode()
-def der(pem):                                           # signer 里只能有正好一张证书：多放一张的话，指纹只算第一张，信任锚却两张都认，等于谁都能冒充
-    cs = x509.load_pem_x509_certificates(pem.encode())
-    if len(cs) != 1 or pem.count("BEGIN CERTIFICATE") != 1: raise ValueError("signer 里只能有一张证书")
-    return cs[0].public_bytes(ser.Encoding.DER)
+def der(pem):
+    """signer 必须是正好一张证书的 PEM，除了空白一个字都不能多。返回这张证书的 DER；不是就抛 ValueError。
+    为什么这么严：C2PA 的库读信任锚时不看标签，任何 -----BEGIN xxx----- 段都算一张证书。只数“BEGIN CERTIFICATE”有几个的话，
+    别人在后面夹一段标签不一样的，指纹照旧算第一张，信任锚却两张都认，等于谁都能冒充。"""
+    m = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) else None
+    if not m: raise ValueError("signer 不是正好一张证书")
+    text = re.sub(r"[ \t\r\n]", "", m.group(1))            # 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
+    try: d = base64.b64decode(text, validate=True); same = x509.load_der_x509_certificate(d).public_bytes(ser.Encoding.DER) == d
+    except ValueError: raise ValueError("signer 不是正好一张证书") from None
+    if not same or b64(d) != text: raise ValueError("signer 不是正好一张证书")       # 证书后面不能跟着别的字节，base64 也不能有第二种写法
+    return d
+def root_pem(d):                                          # 交给 C2PA 的库当信任锚的，永远是用 DER 重新写出来的这一份，不是记录里的原文
+    return x509.load_der_x509_certificate(d).public_bytes(ser.Encoding.PEM).decode()
 
 # ---------- 1. 钥匙和证书 ----------
 class Identity:                                         # 手机上两把私钥都在 AndroidKeyStore 里，取不出来。用 P-384，不用 P-256，原因见 PLAN.md 的 A9
@@ -65,34 +74,85 @@ def c2pa_sign(me, src, dst, record=None, tsa=None):     # 先写临时文件：�
     d = tempfile.mkdtemp(); tmp = os.path.join(d, os.path.basename(dst))
     try: b.sign_file(src, tmp, Signer.from_callback(me.raw_sign, A.ES384, me.chain, tsa)); os.replace(tmp, dst)
     finally: shutil.rmtree(d, ignore_errors=True)   # 成不成功都把临时文件夹删掉
-def sign_photo(me, src, dst, commitments, when):        # src 是 ocam_ref.protect() 的成品，里面已有 OCAM1 段
+def sign_record(me, src, commitments, when):            # 照片的公开记录。src 是 ocam_ref.protect() 的成品，里面已有 OCAM1 段
     core = open(src, "rb").read(); rec = {"v": 1, "time": when, "commitments": [b64(c) for c in commitments], "signer": me.root, "pq": None}
     if me.pq: rec["pq"] = {"alg": "ML-DSA-65", "pub": b64(me.pq_pub), "sig": b64(me.pq.sign(R.pq_message(core, commitments, time_hash(when), der(me.root))))}
-    c2pa_sign(me, src, dst, rec)
+    return rec
+def sign_photo(me, src, dst, commitments, when): c2pa_sign(me, src, dst, sign_record(me, src, commitments, when))
 def sign_video(me, src, dst, commitments, when, box=b""):        # 录完再签。C2PA 会挪动 MP4 内部的位置表，第二签名没法验，所以视频只签一种
     c2pa_sign(me, src, dst, {"v": 1, "time": when, "commitments": [b64(c) for c in commitments], "signer": me.root, "pq": {"alg": "ML-DSA-65", "pub": b64(me.pq_pub), "sig": None} if me.pq else None, "box": b64(box)})
 def add_timestamp(me, src, dst, tsa): c2pa_sign(me, src, dst, None, tsa)     # 可选，要联网：给已经签好的文件补一个第三方时间戳
 
 # ---------- 4. 验证（网页 verify.js 是同样的顺序） ----------
+PHONE_TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})([+-])([0-9]{2}):([0-9]{2})")     # 手机时间：到秒，带时区
+UTC_TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z")                                  # 系统网络时间、卫星时间：到秒，UTC
+def _real(m):                                           # 真有这一天、这一刻
+    y, mo, d, h, mi, sec = (int(x) for x in m.groups()[:6])
+    days = [31, 29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    return 1 <= mo <= 12 and 1 <= d <= days[mo - 1] and h <= 23 and mi <= 59 and sec <= 59
+def good_time(t):
+    """时间说明的格式对不对。每一项的写法都是定死的，手机端的 TimeStatement.parse、网页的 goodTime 是同一个规矩。"""
+    if not isinstance(t, dict) or t.get("source") != "phone_clock" or t.get("changeable") is not True or not isinstance(t.get("phone_auto"), bool): return False
+    m = PHONE_TIME.fullmatch(t["phone"]) if isinstance(t.get("phone"), str) else None
+    if not m or not _real(m) or int(m.group(9)) > 59 or int(m.group(8)) * 60 + int(m.group(9)) > 18 * 60: return False      # 时区最多差 18 小时
+    for x in (t.get("os_network"), t.get("gnss")):
+        m = UTC_TIME.fullmatch(x) if isinstance(x, str) else None
+        if x is not None and not (m and _real(m)): return False
+    return True
+def raw(text, size):
+    """记录里的 base64 只认标准写法（有补位、没有空白），解出来的长度要正好。不是就抛 ValueError。"""
+    if not isinstance(text, str): raise ValueError("公开记录的格式不对")
+    b = base64.b64decode(text, validate=True)
+    if b64(b) != text or len(b) != size: raise ValueError("公开记录的格式不对")
+    return b
+PQ_PUB, PQ_SIG = 1952, 3309                             # ML-DSA-65 的公钥和签名有多少字节
+def good_record(rec):
+    """公开记录里每一项的类型、写法、长度都对。标准不能是三处里最松的：同一个文件，手机端、网页、这里的结论必须相同。"""
+    try:
+        com, pq = rec.get("commitments"), rec.get("pq")
+        if not isinstance(com, list) or len(com) != 8: return False
+        for c in com: raw(c, 32)
+        if pq is not None:
+            if not isinstance(pq, dict) or pq.get("alg") != "ML-DSA-65": return False
+            raw(pq.get("pub"), PQ_PUB)
+            if pq.get("sig") is not None: raw(pq["sig"], PQ_SIG)
+        return good_time(rec.get("time"))
+    except ValueError:
+        return False
+class NewerRecord(ValueError): pass                      # 记录是比这一版更新的 App 写的：不是伪造，只是读不了，要分开说
 def find_record(doc):
     """公开记录只认一条：在当前声明里，或者在当前声明经 parentOf 一路指到的那个声明里（补时间戳会在外面再套一层）。
     不能“从所有声明里找”：签名只管当前声明这一串，别人可以往文件里多塞一个声明，里面放一条假记录。
-    所以这一串以外还有别的声明、这一串里有两条记录，一律不认，抛 ValueError。"""
-    ms, label, seen, rec = doc["manifests"], doc.get("active_manifest"), [], None
-    while label in ms and label not in seen:
-        seen.append(label); got = [a["data"] for a in ms[label].get("assertions", []) if a["label"] == LABEL]
-        if got: rec = got[0] if len(got) == 1 else None; break
-        up = [i.get("active_manifest") for i in ms[label].get("ingredients", []) if i.get("relationship") == "parentOf"]
-        label = up[0] if len(up) == 1 and len(ms[label].get("ingredients", [])) == 1 else None
-    if rec is None: raise ValueError("没有公开记录")
+    整个文件里都没有记录返回 None。这一串以外还有别的声明、一个声明里两条记录、格式不对，抛 ValueError；新版本写的抛 NewerRecord。
+    手机端的 Record.find、网页的 findRecord 是同一个规矩，三处用 testdata/attacks/rules.json 对过。"""
+    ms, label, seen, hit = doc.get("manifests") or {}, doc.get("active_manifest"), [], None
+    records = lambda m: [a.get("data") for a in m.get("assertions") or [] if a.get("label") == LABEL]
+    while isinstance(label, str) and label and label in ms and label not in seen:
+        seen.append(label); got = records(ms[label])
+        if got:
+            if len(got) != 1: raise ValueError("一个声明里有两条公开记录")
+            hit = got; break
+        up = ms[label].get("ingredients") or []
+        label = up[0].get("active_manifest") if len(up) == 1 and up[0].get("relationship") == "parentOf" else None
+    if hit is None:
+        if any(records(m) for m in ms.values()): raise ValueError("公开记录不在签名管着的声明里")
+        return None
     if set(ms) != set(seen): raise ValueError("照片里有多余的声明")
-    if rec.get("v") != 1 or len(rec.get("commitments") or []) != 8: raise ValueError("公开记录的格式不对")
+    rec, num = hit[0], lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    if not isinstance(rec, dict) or not num(rec.get("v")): raise ValueError("公开记录的格式不对")
+    if rec["v"] > 1: raise NewerRecord("公开记录是新版本写的，这一版读不了")
+    if rec["v"] != 1 or not good_record(rec): raise ValueError("公开记录的格式不对")
     return rec
-def check(p, published=None, tsa_roots=None):
+def check(p, published=None, tsa_roots=None):            # 文件读不出来抛 C2paError；公开记录不对、是已知的伪造办法做的，抛 ValueError；别的异常不会跑出来
+    try: return _check(p, published, tsa_roots)
+    except (KeyError, TypeError, AttributeError) as e: raise ValueError("公开记录的格式不对") from e
+def _check(p, published, tsa_roots):
     r = Reader(p, context=cfg(tsa_roots=tsa_roots)); doc = json.loads(r.json()); store = doc["manifests"]; ms = store.values()
-    rec = find_record(doc); root = der(rec["signer"]); pq = rec["pq"]
+    rec = find_record(doc)
+    if rec is None: raise ValueError("没有公开记录")
+    root = der(rec.get("signer")); pq = rec.get("pq")
     out = {"没改过": r.get_validation_state() != "Invalid"}
-    out["签名者属实"] = Reader(p, context=cfg(rec["signer"])).get_validation_state() == "Trusted"      # 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
+    out["签名者属实"] = Reader(p, context=cfg(root_pem(root))).get_validation_state() == "Trusted"      # 拿照片自带的根证书当信任锚再验一遍；贴别人的证书会在这里露馅
     fp = R.fingerprint(root, base64.b64decode(pq["pub"]) if pq else b""); out["指纹"] = fp[:16]; out["和公布的指纹一致"] = None if published is None else fp == published
     if pq and pq["sig"]:
         msg = R.pq_message(R.strip_c2pa(open(p, "rb").read()), [base64.b64decode(c) for c in rec["commitments"]], time_hash(rec["time"]), root)

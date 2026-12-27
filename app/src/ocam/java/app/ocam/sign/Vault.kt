@@ -185,7 +185,7 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
     }
 
     /**
-     * 确实没有了（文件坏了、证书和钥匙对不上，或者钥匙库里的钥匙不在了）返回 null，调用的地方会重新生成一套。
+     * 确实没有了（文件坏了、证书或第二把公钥和钥匙对不上，或者钥匙库里的钥匙不在了）返回 null，调用的地方会重新生成一套。
      * 钥匙还在、只是这一次没取出来，或者文件是新版本写的：抛 IOException。这两种不能当成没有，否则会把还能用的钥匙删掉。
      * “钥匙不在了”只看 getKey 返回 null：钥匙库出错时它会抛异常，而 containsAlias 出错时也返回 false，不能拿来判断。
      */
@@ -213,21 +213,40 @@ class Vault(private val dir: File, name: String = "ocam", private val sdk: Int =
             if ((pqWhere == Where.NONE) != (pqPub == null) || (pqPub != null && pqPub.size != SoftPq.PUB_BYTES)) return null
             // 两张证书要和钥匙库里那把钥匙对得上，签名都要对。文件里哪怕只坏一个字节，指纹就不是原来公布的那个了，不能悄悄接着用
             val certs = try { Certs.Pair(Certs.parse(d.decode(o.getString("root"))), Certs.parse(d.decode(o.getString("leaf")))) } catch (e: java.security.cert.CertificateException) { return null }
-            val pub = store.getCertificate(ALIAS_EC)?.publicKey ?: return null
+            // 用钥匙库里的钥匙试签一次，拿证书里的公钥去验。不去问钥匙库“这把钥匙的公钥是什么”：它出错时也回答“没有”，
+            // 那样会把只是暂时取不出来的钥匙当成没了。试签失败会抛异常，走到下面的“暂时取不出来”
+            val probe = "ocam".toByteArray()
+            val sig = Signature.getInstance("SHA384withECDSA").run { initSign(ecKey); update(probe); sign() }
+            val pub = certs.leaf.publicKey
             val sound = try {
                 certs.root.verify(pub); certs.leaf.verify(pub)
-                certs.root.publicKey.encoded.contentEquals(pub.encoded) && certs.leaf.publicKey.encoded.contentEquals(pub.encoded) &&
-                    certs.root.basicConstraints >= 0 && certs.leaf.basicConstraints < 0          // 根证书是能签发证书的那张，签名证书不是：两张不能放反、不能是同一张
+                certs.root.publicKey.encoded.contentEquals(pub.encoded) &&
+                    certs.root.basicConstraints >= 0 && certs.leaf.basicConstraints < 0 &&          // 根证书是能签发证书的那张，签名证书不是：两张不能放反、不能是同一张
+                    Signature.getInstance("SHA384withECDSA").run { initVerify(pub); update(probe); verify(sig) }
             } catch (e: java.security.GeneralSecurityException) { false }
             if (!sound) return null
+            // 第二把钥匙也试签一次。包起来的软件钥匙解不开（文件里那一段坏了）、签出来的和公钥对不上，都是原来那一套没了；
+            // 钥匙库自己出错不算，照样抛出去，下次再试
+            if (pq != null) {
+                val s = try {
+                    pq(probe)
+                } catch (e: IOException) {
+                    if (e.cause == null || e.cause is javax.crypto.AEADBadTagException) return null else throw e
+                }
+                if (!SoftPq.verify(pqPub!!, probe, s)) return null
+            }
             return Identity(certs, pqPub, Where.valueOf(o.getString("ec_where")), pqWhere, o.getLong("created"), list("ec_birth"), list("pq_birth"),
                 if (o.isNull("pq_note")) null else o.getString("pq_note"), ecKey, pq)
         } catch (e: org.json.JSONException) {
             return null
         } catch (e: IllegalArgumentException) {
             return null
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            return null                                                 // 系统说这把钥匙永远不能用了：就是没了
         } catch (e: java.security.GeneralSecurityException) {
             throw IOException("签名钥匙暂时取不出来", e)
+        } catch (e: java.security.ProviderException) {
+            throw IOException("签名钥匙暂时取不出来", e)                 // 钥匙库的后台服务出错时抛的是这一种，不是上面那种
         }
     }
 

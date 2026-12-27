@@ -91,12 +91,19 @@ class RecordTest {
         val others = listOf(TimeStatement("2026-12-25T11:02:34+01:00", true, "2026-12-25T10:02:33Z", null), TimeStatement(a.phone, false, a.osNetwork, null),
             TimeStatement(a.phone, true, null, null), TimeStatement(a.phone, true, null, a.osNetwork), TimeStatement(a.phone, true, a.osNetwork, a.osNetwork))
         assertEquals(others.size + 1, (others + a).map { it.hash().hex() }.toSet().size)
-        for (bad in listOf("""{"source":"gps","changeable":true,"phone":"x","phone_auto":true}""", """{"source":"phone_clock","changeable":false,"phone":"x","phone_auto":true}""",
-            """{"source":"phone_clock","changeable":true,"phone_auto":true}""", """{"source":"phone_clock","changeable":true,"phone":"x","phone_auto":"yes"}""", """{"source":"phone_clock","changeable":true,"phone":5,"phone_auto":true}"""))
+        // 每个坏例子只坏一处，别的都是对的：这样每一项检查各有各的考题
+        val good = """{"source":"phone_clock","changeable":true,"phone":"2026-12-25T11:02:33+01:00","phone_auto":true,"os_network":"2026-12-25T10:02:33Z","gnss":null}"""
+        assertEquals(a.hash().hex(), TimeStatement.parse(JSONObject(good)).hash().hex())
+        for (bad in listOf(good.replace("phone_clock", "gps"), good.replace("\"source\":\"phone_clock\",", ""), good.replace("\"changeable\":true", "\"changeable\":false"),
+            good.replace("\"changeable\":true", "\"changeable\":\"true\""), good.replace("\"changeable\":true,", ""), good.replace("\"phone_auto\":true", "\"phone_auto\":\"yes\""),
+            good.replace("\"phone_auto\":true", "\"phone_auto\":1"), good.replace("\"phone_auto\":true,", ""), good.replace("\"phone\":\"2026-12-25T11:02:33+01:00\"", "\"phone\":5"),
+            good.replace("\"phone\":\"2026-12-25T11:02:33+01:00\",", ""), good.replace("\"gnss\":null", "\"gnss\":5"), good.replace("\"os_network\":\"2026-12-25T10:02:33Z\"", "\"os_network\":false"))) {
+            assertFalse(bad, bad == good)
             try { TimeStatement.parse(JSONObject(bad)); throw AssertionError("应该拒绝：$bad") } catch (e: IllegalArgumentException) { /* 对 */ }
+        }
     }
 
-    @Test fun `时间说明里的三个时间必须真的是时间：不是的读不进来，读进来的算相差多少不会出错`() {
+    @Test fun `时间说明里的三个时间必须真的是时间、写法是定死的：不是的读不进来，读进来的算相差多少不会出错`() = prop {
         fun json(phone: String, net: String?, gnss: String?) = JSONObject().put("source", "phone_clock").put("changeable", true).put("phone", phone).put("phone_auto", true)
             .put("os_network", net ?: JSONObject.NULL).put("gnss", gnss ?: JSONObject.NULL)
         val phone = "2026-12-25T11:02:33+01:00"
@@ -104,12 +111,77 @@ class RecordTest {
         assertEquals(0L, TimeStatement.parse(json(phone, z, z)).gapSeconds())
         assertNull(TimeStatement.parse(json(phone, null, null)).gapSeconds())
         for ((p, n, g) in listOf(Triple("昨天", z, z), Triple("2026-12-25T11:02:33", z, z), Triple("2026-13-25T11:02:33+01:00", z, z), Triple(phone, "x", null), Triple(phone, null, "2026-12-25"),
-            Triple(phone, "2026-12-25T10:02:33+01:00x", null), Triple("", null, null)))
+            Triple(phone, "2026-12-25T10:02:33+01:00x", null), Triple("", null, null), Triple("2026-02-29T11:02:33+01:00", null, null), Triple("2026-12-25T11:02+01:00", null, null),
+            Triple("2026-12-25T11:02:33+19:00", null, null), Triple(phone, "2026-12-25T10:02:33.5Z", null), Triple(phone, null, "2026-12-25T10:02:33+00:00"), Triple(phone + "\n", null, null)))
             try { TimeStatement.parse(json(p, n, g)); throw AssertionError("应该拒绝：$p $n $g") } catch (e: IllegalArgumentException) { /* 对 */ }
+        // 到 9999 年为止（年份只认 4 位：随机测试试到过当地时间跨进 10000 年的那一秒，那时写出来的是 5 位）
+        // App 自己写出来的，什么时刻、什么时区都读得回来；随便改一个字，要么读不进来，要么读进来的还是能算相差多少（不会冒出别的异常）
+        var refused = 0
+        checkAll(2000, Arb.long(0L, 253402300799L - 18 * 3600), Arb.int(-18 * 60, 18 * 60), Arb.int(0, 24), Arb.int(32, 126)) { sec, offset, at, ch ->
+            val t = TimeStatement.of(Instant.ofEpochSecond(sec), ZoneOffset.ofTotalSeconds(offset * 60), true, Instant.ofEpochSecond(sec), Instant.ofEpochSecond(sec))
+            assertEquals(0L, TimeStatement.parse(t.json()).gapSeconds())
+            val broken = t.phone.substring(0, at) + ch.toChar() + t.phone.substring(at + 1)
+            try { TimeStatement.parse(json(broken, t.osNetwork, null)).gapSeconds() } catch (e: IllegalArgumentException) { refused++ }
+        }
+        assertTrue("改坏的至少有一半读不进来：$refused", refused > 1000)
+    }
+
+    /** testdata/attacks/rules.json：两条规矩的考题和答案。参考代码（test_ref.py）和网页（test_web.py）考的是同一份。 */
+    private val rules by lazy { JSONObject(java.io.File(Fixtures.root, "testdata/attacks/rules.json").readText()) }
+
+    @Test fun `找公开记录、查每一项的格式：照 rules_json 考，和参考代码、网页的结论一样`() {
+        val cases = rules.getJSONArray("stores")
+        val seen = HashMap<String, Int>()
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val got = try {
+                Record.find(c.getJSONObject("store")).let { if (it == null) "none" else it.getString("x") }
+            } catch (e: Record.NewerRecord) {
+                "newer"
+            } catch (e: IllegalArgumentException) {
+                "forged"
+            }
+            assertEquals(c.getString("name"), c.getString("want"), got)
+            seen.merge(got, 1, Int::plus)
+        }
+        assertTrue("考题少了：$seen", cases.length() >= 130 && seen.getValue("forged") >= 90 && seen.getValue("A") >= 20 && seen.getValue("none") >= 3 && seen.getValue("newer") >= 2)
+    }
+
+    @Test fun `signer 必须是正好一张证书、一个字都不能多：照 rules_json 考；认下来的，重新写出来就是原文去掉空白`() = prop {
+        val cases = rules.getJSONArray("signers")
+        var ok = 0
+        var pem = ""
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val text = c.opt("signer") as? String ?: continue           // 不是文字的那几题：手机端在读出来的那一步就当成空的了，下面单独考
+            val got = try { Record.signerDer(text); true } catch (e: IllegalArgumentException) { false }
+            assertEquals(c.getString("name"), c.getBoolean("ok"), got)
+            if (got) { ok++; if (pem.isEmpty()) pem = text }
+        }
+        assertTrue("考题少了", cases.length() >= 35 && ok >= 5 && ok <= cases.length() - 25)
+        try { Record.signerDer(""); throw AssertionError("空的不该认") } catch (e: IllegalArgumentException) { /* 对 */ }
+        // 交给 C2PA 的库当信任锚的，是重新写出来的标准写法
+        val der = Record.signerDer(pem)
+        assertEquals(pem, Certs.pem(der))
+        assertArrayEquals(der, Record.signerDer(pem.replace("\n", "\r\n")))
+        // 随便在哪里插一个字、删一个字、换一个字：要么不认，要么认下来的那张证书重新写出来，和原文去掉四种空白以后一模一样
+        val blank = " \t\r\n"
+        var accepted = 0
+        var refused = 0
+        checkAll(8000, Arb.int(0, pem.length), Arb.int(0, 2), Arb.int(0, 300)) { at, how, ch ->
+            val c = when { ch < 128 -> ch.toChar(); ch < 200 -> blank[ch % 4]; else -> "\u00a0\u2028\ufeff-=A"[ch % 6] }
+            val text = when (how) { 0 -> pem.substring(0, at) + c + pem.substring(at); 1 -> pem.removeRange(minOf(at, pem.length - 1), minOf(at, pem.length - 1) + 1); else -> pem.substring(0, minOf(at, pem.length - 1)) + c + pem.substring(minOf(at, pem.length - 1) + 1) }
+            val got = try { Record.signerDer(text) } catch (e: IllegalArgumentException) { refused++; return@checkAll }
+            accepted++
+            assertEquals(text.filterNot { it in blank }, Certs.pem(got).filterNot { it in blank })
+        }
+        assertTrue("认的 $accepted 次，不认的 $refused 次：两种都要考到", accepted > 50 && refused > 200)
     }
 
     // 下面几条是第 3 步验收时发现的伪造办法：往别人签好的照片里多塞一个声明，里面放一条假记录
-    private val rec = """{"v":1,"commitments":["","","","","","","",""],"signer":"x","pq":null}"""
+    private val time = """{"source":"phone_clock","changeable":true,"phone":"2026-12-25T11:02:33+01:00","phone_auto":true,"os_network":null,"gnss":null}"""
+    private val eight = List(8) { "\"" + Base64.getEncoder().encodeToString(ByteArray(32)) + "\"" }.joinToString(",")
+    private val rec = """{"v":1,"time":$time,"commitments":[$eight],"signer":"x","pq":null}"""
     private fun has(vararg r: String) = """{"assertions":[${r.joinToString(",") { """{"label":"app.ocam.record","data":$it}""" }}]}"""
     private fun up(vararg to: String) = """{"assertions":[{"label":"c2pa.actions.v2","data":{}}],"ingredients":[${to.joinToString(",") { """{"relationship":"parentOf","active_manifest":"$it"}""" }}]}"""
     private fun store(active: String?, vararg m: Pair<String, String>) =
@@ -124,7 +196,7 @@ class RecordTest {
     }
 
     @Test fun `找公开记录：多塞的声明、两条记录、绕圈、两个来料、格式不对，都不认`() {
-        val fake = """{"v":1,"commitments":["","","","","","","",""],"signer":"假的","pq":null}"""
+        val fake = rec.replace("\"signer\":\"x\"", "\"signer\":\"假的\"")
         val bad = mapOf(
             "多塞一个声明，放在前面" to store("A", "X" to has(fake), "A" to has(rec)),
             "多塞一个声明，放在后面" to store("A", "A" to has(rec), "X" to has(fake)),
@@ -138,11 +210,16 @@ class RecordTest {
             "没写当前声明是哪个" to store(null, "A" to has(rec)),
             "当前声明不存在" to store("Q", "A" to has(rec)),
             "版本不是 1" to store("A", "A" to has(rec.replace("\"v\":1", "\"v\":2"))),
-            "承诺不是 8 个" to store("A", "A" to has(rec.replace("[\"\",", "["))),
+            "承诺不是 8 个" to store("A", "A" to has(rec.replace("\"commitments\":[", "\"commitments\":[\"\","))),
+            "版本是 0" to store("A", "A" to has(rec.replace("\"v\":1", "\"v\":0"))),
+            "没有时间说明" to store("A", "A" to has(rec.replace("\"time\":$time,", ""))),
             "pq 写成了字符串" to store("A", "A" to has(rec.replace("\"pq\":null", "\"pq\":\"x\""))),
             "记录不是一个对象" to store("A", "A" to """{"assertions":[{"label":"app.ocam.record","data":"x"}]}"""),
         )
         for ((name, s) in bad) try { Record.find(s); throw AssertionError("应该不认：$name") } catch (e: IllegalArgumentException) { /* 对 */ }
+        // 版本比这一版新：不是伪造，是这一版读不了，要分开说
+        try { Record.find(store("A", "A" to has(rec.replace("\"v\":1", "\"v\":2")))); throw AssertionError("版本 2 不该认") } catch (e: Record.NewerRecord) { assertTrue(e.message!!.contains("新版本")) }
+        assertEquals("x", Record.find(store("A", "A" to has(rec.replace("\"v\":1", "\"v\":1.0"))))!!.getString("signer"))
     }
 
     @Test fun `找公开记录：随便怎么拼的清单，认下来的那条一定在当前声明这一串里，而且整个文件里只有这一串`() = prop {
@@ -157,7 +234,7 @@ class RecordTest {
                 val count = (raw[i * 3].toInt() and 0xFF) % 3
                 val to = (0 until (raw[i * 3 + 1].toInt() and 0xFF) % 3).map { k -> names[((raw[i * 3 + 2].toInt() and 0xFF) + k) % names.size] }
                 recs[name] = count; ups[name] = to
-                val r = (0 until count).joinToString(",") { """{"label":"app.ocam.record","data":{"v":1,"commitments":["","","","","","","",""],"signer":"$name","pq":null}}""" }
+                val r = (0 until count).joinToString(",") { """{"label":"app.ocam.record","data":{"v":1,"time":$time,"commitments":[$eight],"signer":"$name","pq":null}}""" }
                 name to """{"assertions":[$r],"ingredients":[${to.joinToString(",") { """{"relationship":"parentOf","active_manifest":"$it"}""" }}]}"""
             }
             val active = names[(raw[19].toInt() and 0xFF) % names.size]

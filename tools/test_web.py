@@ -50,15 +50,40 @@ def samples(d):                                         # [(情况, 文件, 网�
     thief.root, thief.pq_pub = me.root, me.pq_pub
     S.sign_photo(thief, j("core.jpg"), j("fake.jpg"), com, now)
     S.sign_video(me, j("core.jpg"), j("down.jpg"), com, now)                  # 借用 sign_video：它不带第二签名
-    import attacks                                                            # 已知的两种伪造办法，见 tools/attacks.py
+    import attacks                                                            # 已知的伪造办法，见 tools/attacks.py
     Path(j("orphan.jpg")).write_bytes(attacks.orphan(j("a.jpg"), d))
     Path(j("two.jpg")).write_bytes(attacks.two_roots(j("a.jpg"), d))
+    fp_of = lambda who: who.fingerprint                                       # noqa: E731
     plain = S.Identity(pq=False)                                             # 没有第二把钥匙的身份：伪造的记录连指纹都对得上，最要紧
     S.sign_photo(plain, j("core.jpg"), j("plain.jpg"), com, now)
     Path(j("orphan0.jpg")).write_bytes(attacks.orphan(j("plain.jpg"), d))
     Path(j("two0.jpg")).write_bytes(attacks.two_roots(j("plain.jpg"), d))
     S.add_timestamp(me, j("late.jpg"), j("late2.jpg"), url + "ok")
-    forged = lambda why: {"signed": True, "untouched": False, "signerProven": False, "forged": why, "time": None, "fingerprint": None}     # noqa: E731
+    forged = lambda why: {"signed": True, "untouched": False, "signerProven": False, "forged": why, "newer": None, "time": None, "fingerprint": None}     # noqa: E731
+    newer = {"signed": True, "untouched": False, "signerProven": False, "forged": None, "newer": True, "time": None, "fingerprint": None}
+    odd = []                                                                  # signer 里夹一段换了标签的证书：各种写法，两种身份都试
+    for i, how in enumerate(attacks.ODD_LABELS):
+        for tag, victim, pub in (("", "a.jpg", fp_of(me)), ("（没有第二把钥匙）", "plain.jpg", plain.fingerprint)):
+            name = "odd%d%s.jpg" % (i, "0" if tag else "")
+            Path(j(name)).write_bytes(attacks.odd_label(j(victim), d, how))
+            odd.append(("伪造：signer 里夹一段标签是“%s”的证书%s" % (how, tag), name, {"published": pub}, None, forged("signer 不是正好一张证书")))
+    # 记录本身写得不对的：真的签出一个文件来，网页不能冒出异常，结论要和参考代码一样（都不认）
+    good = S.sign_record(plain, j("core.jpg"), com, now)
+    strange = []
+    for i, (what, change, want) in enumerate((
+            ("版本是 2", {"v": 2}, newer), ("版本是文字", {"v": "1"}, forged("公开记录的格式不对")),
+            ("signer 前面有别的字", {"signer": "hello\n" + plain.root}, forged("signer 不是正好一张证书")),
+            ("signer 是一段不是证书的 DER", {"signer": "-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----\n"}, forged("signer 不是正好一张证书")),
+            ("signer 是数字", {"signer": 5}, forged("signer 不是正好一张证书")), ("没有 signer", {"signer": None}, forged("signer 不是正好一张证书")),
+            ("手机时间没有时区", {"time": dict(now, phone="2026-12-25T11:02:33")}, forged("公开记录的格式不对")),
+            ("时间说明是文字", {"time": "昨天"}, forged("公开记录的格式不对")),
+            ("第二把公钥不是 base64", {"pq": {"alg": "ML-DSA-65", "pub": "***", "sig": None}}, forged("公开记录的格式不对")),
+            ("第二把公钥太短", {"pq": {"alg": "ML-DSA-65", "pub": "AAAA", "sig": "AAAA"}}, forged("公开记录的格式不对")),
+            ("承诺只有 7 个", {"commitments": good["commitments"][:7]}, forged("公开记录的格式不对")),
+            ("承诺里有一个不是 base64", {"commitments": good["commitments"][:7] + ["***"]}, forged("公开记录的格式不对")))):
+        name = "strange%d.jpg" % i
+        S.c2pa_sign(plain, j("core.jpg"), j(name), dict(good, **change))
+        strange.append(("怪记录：" + what, name, {"published": plain.fingerprint}, None, want))
     r = base64.b64encode(R.unseal(T.K, blob)[0]["name"][0]).decode()          # 证据包 record.json 里“姓名”那一项的随机数
     fp, ok = me.fingerprint, {"untouched": True, "signerProven": True, "secondSignature": True}
     return [
@@ -77,9 +102,9 @@ def samples(d):                                         # [(情况, 文件, 网�
         ("没有第二把钥匙的身份", "plain.jpg", {"published": plain.fingerprint}, {"published": plain.fingerprint}, {"untouched": True, "signerProven": True, "matchesPublished": True}),
         ("伪造：多塞了一个声明", "orphan.jpg", {"published": fp}, None, forged("照片里有多余的声明")),
         ("伪造：多塞了一个声明（没有第二把钥匙）", "orphan0.jpg", {"published": plain.fingerprint}, None, forged("照片里有多余的声明")),
-        ("伪造：signer 里放两张证书", "two.jpg", {"published": fp}, None, forged("signer 里只能有一张证书")),
-        ("伪造：signer 里放两张证书（没有第二把钥匙）", "two0.jpg", {"published": plain.fingerprint}, None, forged("signer 里只能有一张证书")),
-    ]
+        ("伪造：signer 里放两张证书", "two.jpg", {"published": fp}, None, forged("signer 不是正好一张证书")),
+        ("伪造：signer 里放两张证书（没有第二把钥匙）", "two0.jpg", {"published": plain.fingerprint}, None, forged("signer 不是正好一张证书")),
+    ] + odd + strange
 
 
 def compare(name, web, ref, want):                      # web：网页的结论；ref：sign_demo.check() 的结论；want：写明的预期
@@ -100,16 +125,32 @@ def run(d):
     if not HTML.exists():
         sys.exit("还没有构建验证网页。先运行：npm --prefix web-verify ci --no-audit --no-fund && npm --prefix web-verify run build")
     cases = samples(d)
-    (d / "cases.json").write_text(json.dumps([{"name": n, "file": str(d / f), "type": "image/jpeg", "opts": o} for n, f, o, _, _ in cases], ensure_ascii=False), encoding="utf-8")
+    rules_file = ROOT / "testdata/attacks/rules.json"
+    (d / "cases.json").write_text(json.dumps([{"name": n, "file": str(d / f), "type": "image/jpeg", "opts": o} for n, f, o, _, _ in cases]
+                                             + [{"name": "规矩", "rules": str(rules_file)}], ensure_ascii=False), encoding="utf-8")
     r = subprocess.run(["node", str(ROOT / "web-verify/check.mjs"), str(HTML), str(d / "cases.json")], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, "网页没跑起来：%s" % (r.stderr.strip()[-600:] or r.stdout[-300:])
     out = json.loads(r.stdout)
     assert out["requests"] == [], "网页往外发了请求：%s" % out["requests"][:5]
-    assert [x["name"] for x in out["results"]] == [c[0] for c in cases]
+    assert [x["name"] for x in out["results"]] == [c[0] for c in cases] + ["规矩"]
     for (name, f, _, ref_args, want), x in zip(cases, out["results"]):
         assert "result" in x, "%s：网页出错 %s" % (name, x.get("error", "")[:300])
         compare(name, x["result"], None if ref_args is None else S.check(str(d / f), **ref_args), want)
+        if want.get("forged") or want.get("newer"):                           # 网页不认的，参考代码也得不认，而且说法一样：伪造，还是新版本写的
+            try:
+                S.check(str(d / f))
+                raise AssertionError("%s：网页不认，参考代码却认了" % name)
+            except ValueError as e:
+                assert isinstance(e, S.NewerRecord) == bool(want.get("newer")), "%s：是不是“新版本写的”，网页和参考代码说的不一样（参考代码：%s）" % (name, e)
         print("通过  %s" % name, flush=True)
+    # 找记录、查格式、signer 这几条规矩：照 testdata/attacks/rules.json 考，和手机端、参考代码考的是同一份
+    doc, got = json.loads(rules_file.read_text(encoding="utf-8")), out["results"][-1]
+    assert "result" in got, "规矩：网页出错 %s" % got.get("error", "")[:300]
+    bad = ["清单“%s”应该是 %s，网页是 %s" % (c["name"], c["want"], g) for c, g in zip(doc["stores"], got["result"]["stores"]) if g != c["want"]]
+    bad += ["signer“%s”应该%s，网页%s" % (c["name"], "认" if c["ok"] else "不认", "认了" if g else "没认") for c, g in zip(doc["signers"], got["result"]["signers"]) if g != c["ok"]]
+    assert len(got["result"]["stores"]) == len(doc["stores"]) >= 130 and len(got["result"]["signers"]) == len(doc["signers"]) >= 35, "规矩：考题没考全"
+    assert not bad, "；".join(bad[:6])
+    print("通过  找记录和 signer 的规矩：%d 份清单、%d 种 signer，和 rules.json 的答案一样" % (len(doc["stores"]), len(doc["signers"])), flush=True)
     print("通过  网页没有往外发任何请求；%d 种情况和 sign_demo.py 的结论相同" % len(cases))
 
 

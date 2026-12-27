@@ -56,19 +56,35 @@ class TimeStatement(val phone: String, val phoneAuto: Boolean, val osNetwork: St
 
         private fun utc(t: Instant): String = DateTimeFormatter.ISO_INSTANT.format(t.truncatedTo(ChronoUnit.SECONDS).atOffset(ZoneOffset.UTC).toInstant())
 
-        /** 从公开记录里读回来。格式不对就抛 IllegalArgumentException。 */
+        private const val CLOCK = "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})"
+        private val PHONE_TIME = Regex("$CLOCK([+-])([0-9]{2}):([0-9]{2})")      // 手机时间：到秒，带时区
+        private val UTC_TIME = Regex(CLOCK + "Z")                                // 系统网络时间、卫星时间：到秒，UTC
+
+        /** 真有这一天、这一刻。 */
+        private fun real(m: MatchResult): Boolean {
+            val (y, mo, d, h, mi) = m.groupValues.subList(1, 6).map { it.toInt() }
+            val sec = m.groupValues[6].toInt()
+            val days = intArrayOf(31, if (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+            return mo in 1..12 && d in 1..days[mo - 1] && h <= 23 && mi <= 59 && sec <= 59
+        }
+
+        /**
+         * 从公开记录里读回来。格式不对就抛 IllegalArgumentException。
+         * 每一项的写法都是定死的，和 sign_demo.py 的 good_time()、网页的 goodTime 是同一个规矩：外来的照片里写什么的都有，
+         * 三处对同一个文件的结论必须相同，后面算相差多少时也不能出错。
+         */
         fun parse(o: JSONObject): TimeStatement {
-            require(o.optString("source") == "phone_clock" && o.opt("changeable") == true) { "时间说明的格式不对" }
-            val text = { name: String -> o.opt(name).let { if (it == null || it == JSONObject.NULL) null else it as? String ?: throw IllegalArgumentException("时间说明的格式不对") } }
-            val phone = requireNotNull(text("phone")) { "时间说明的格式不对" }
-            val auto = o.opt("phone_auto") as? Boolean ?: throw IllegalArgumentException("时间说明的格式不对")
-            val t = TimeStatement(phone, auto, text("os_network"), text("gnss"))
-            try {                                                       // 三个时间都要真的是时间：外来的照片里写什么的都有，后面算相差多少时不能出错
-                OffsetDateTime.parse(t.phone); t.osNetwork?.let(Instant::parse); t.gnss?.let(Instant::parse)
-            } catch (e: java.time.DateTimeException) {
-                throw IllegalArgumentException("时间说明的格式不对")
+            val bad = IllegalArgumentException("时间说明的格式不对")
+            if (o.opt("source") != "phone_clock" || o.opt("changeable") != true) throw bad
+            val auto = o.opt("phone_auto") as? Boolean ?: throw bad
+            val phone = o.opt("phone") as? String ?: throw bad
+            val m = PHONE_TIME.matchEntire(phone) ?: throw bad
+            val (oh, om) = m.groupValues.subList(8, 10).map { it.toInt() }
+            if (!real(m) || om > 59 || oh * 60 + om > 18 * 60) throw bad         // 时区最多差 18 小时
+            val utc = { name: String ->
+                if (o.isNull(name)) null else (o.opt(name) as? String)?.takeIf { x -> UTC_TIME.matchEntire(x)?.let(::real) == true } ?: throw bad
             }
-            return t
+            return TimeStatement(phone, auto, utc("os_network"), utc("gnss"))
         }
     }
 }
@@ -105,7 +121,7 @@ object Record {
     fun find(store: JSONObject): JSONObject? {
         val manifests = store.optJSONObject("manifests") ?: return null
         val seen = LinkedHashSet<String>()
-        var label: String? = store.optString("active_manifest").ifEmpty { null }
+        var label: String? = (store.opt("active_manifest") as? String)?.ifEmpty { null }
         var record: JSONObject? = null
         while (label != null && manifests.has(label) && seen.add(label)) {
             val m = manifests.optJSONObject(label) ?: break
@@ -116,16 +132,71 @@ object Record {
                 break
             }
             val up = m.optJSONArray("ingredients")
-            label = if (up != null && up.length() == 1 && up.optJSONObject(0)?.optString("relationship") == "parentOf") up.optJSONObject(0)?.optString("active_manifest")?.ifEmpty { null } else null
+            label = if (up != null && up.length() == 1 && up.optJSONObject(0)?.opt("relationship") == "parentOf") (up.optJSONObject(0)?.opt("active_manifest") as? String)?.ifEmpty { null } else null
         }
         if (record == null) {
             require(manifests.keys().asSequence().none { k -> manifests.optJSONObject(k)?.let(::records)?.isNotEmpty() == true }) { "公开记录不在签名管着的声明里" }
             return null
         }
         require(manifests.length() == seen.size) { "照片里有多余的声明" }
-        require(record.opt("v") == 1 && record.optJSONArray("commitments")?.length() == 8) { "公开记录的格式不对" }
-        require(record.isNull("pq") || record.opt("pq") is JSONObject) { "公开记录的格式不对" }
+        val v = (record.opt("v") as? Number)?.toDouble() ?: throw IllegalArgumentException("公开记录的格式不对")
+        if (v > 1) throw NewerRecord()
+        require(v == 1.0 && good(record)) { "公开记录的格式不对" }
         return record
+    }
+
+    /** 记录里的 base64 只认标准写法（有补位、没有空白），解出来的长度要正好。不是就抛 IllegalArgumentException。 */
+    fun raw(text: Any?, size: Int): ByteArray {
+        val bytes = Base64.getDecoder().decode(text as? String ?: throw IllegalArgumentException("公开记录的格式不对"))
+        require(bytes.size == size && Base64.getEncoder().encodeToString(bytes) == text) { "公开记录的格式不对" }
+        return bytes
+    }
+
+    /**
+     * 公开记录里每一项的类型、写法、长度都对。和 sign_demo.py 的 good_record()、网页的 goodRecord 是同一个规矩：
+     * 同一个文件，三处的结论必须相同，所以哪一处都不能比别处松。
+     */
+    private fun good(record: JSONObject): Boolean = try {
+        val com = record.opt("commitments") as? JSONArray
+        val pq = record.opt("pq")
+        when {
+            com == null || com.length() != 8 -> false
+            !(record.isNull("pq") || pq is JSONObject) -> false
+            else -> {
+                (0 until 8).forEach { raw(com.opt(it), 32) }
+                if (pq is JSONObject) {
+                    require(pq.opt("alg") == PQ_ALG)
+                    raw(pq.opt("pub"), SoftPq.PUB_BYTES)
+                    if (!pq.isNull("sig")) raw(pq.opt("sig"), SoftPq.SIG_BYTES)
+                }
+                TimeStatement.parse(record.opt("time") as? JSONObject ?: throw IllegalArgumentException())
+                true
+            }
+        }
+    } catch (e: IllegalArgumentException) {
+        false
+    }
+
+    /** 记录是比这一版更新的 App 写的。不是伪造，只是这一版读不了，要分开说。 */
+    class NewerRecord : IllegalArgumentException("公开记录是新版本写的，这一版读不了")
+
+    // 空白只认空格、制表符、回车、换行这四种：三处的“空白”各有各的范围，写死才一样
+    private val ONE_CERT = Regex("[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*")
+
+    /**
+     * 记录里的 signer 必须是正好一张证书的 PEM，除了空白一个字都不能多。返回这张证书的 DER；不是就抛 IllegalArgumentException。
+     * 和 sign_demo.py 的 der() 一样。为什么这么严：C2PA 的库读信任锚时不看标签，任何 -----BEGIN xxx----- 段都算一张证书。
+     * 只数“BEGIN CERTIFICATE”有几个的话，别人在后面夹一段标签不一样的，指纹照旧算第一张，信任锚却两张都认，等于谁都能冒充。
+     * 交给库当信任锚的，永远是拿这里返回的 DER 重新写出来的那一份（[Certs.pem]），不是记录里的原文。
+     */
+    fun signerDer(signer: String): ByteArray {
+        val m = ONE_CERT.matchEntire(signer) ?: throw IllegalArgumentException("signer 不是正好一张证书")
+        val text = m.groupValues[1].filterNot { it in " \t\r\n" }
+        val der = try { Base64.getDecoder().decode(text) } catch (e: IllegalArgumentException) { throw IllegalArgumentException("signer 不是正好一张证书") }
+        val same = try { Certs.parse(der).encoded.contentEquals(der) } catch (e: java.security.cert.CertificateException) { false }
+        // 证书后面不能跟着别的字节，base64 也不能有第二种写法
+        require(same && Base64.getEncoder().encodeToString(der) == text) { "signer 不是正好一张证书" }
+        return der
     }
 
     private fun records(manifest: JSONObject): List<JSONObject> {

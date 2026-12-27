@@ -6,7 +6,8 @@
 
   uv run tools/test_ref.py          不到 1 分钟
   uv run tools/test_ref.py 10       每条多跑 10 倍，发布前用
-  uv run tools/test_ref.py mutate   考一考测试自己：把参考代码故意改坏 17 处，每一处都必须被发现。约 5 分钟
+  uv run tools/test_ref.py mutate   考一考测试自己：把参考代码（ocam_ref.py、sign_demo.py）故意改坏四十几处，每一处都必须被发现。约 12 分钟
+  uv run tools/test_ref.py mutate 几个字…   只跑名字里带这些字的几处
 
 Kotlin 那边要写同样的规则（用 Kotest 的 kotest-property），一条都不能少。发现反例时，先把它变成一条固定的测试，再修。
 """
@@ -332,7 +333,7 @@ def signatures():
             raise AssertionError("坏掉的时间戳网站不该成功：" + mode)
 
 
-def forgeries():                                        # 已知的两种伪造办法（tools/attacks.py），对有、没有第二把钥匙的身份都要认得出
+def forgeries():                                        # 已知的伪造办法（tools/attacks.py 的 FORGERIES），对有、没有第二把钥匙的身份都要认得出
     import attacks
     import sign_demo as S
     import tsa_server
@@ -346,7 +347,7 @@ def forgeries():                                        # 已知的两种伪造�
         S.sign_photo(me, j("fcore.jpg"), j("victim.jpg"), com, now)
         ok = S.check(j("victim.jpg"), me.fingerprint)
         assert ok["没改过"] and ok["签名者属实"] and ok["和公布的指纹一致"], "没动过的对照验不过，下面的“认得出”就不算数"
-        for name, forge in (("多塞一个声明", attacks.orphan), ("signer 里放两张证书", attacks.two_roots)):
+        for name, forge in attacks.FORGERIES:
             open(j("forged.jpg"), "wb").write(forge(j("victim.jpg"), TMP))
             try:
                 got = S.check(j("forged.jpg"), me.fingerprint)
@@ -362,7 +363,7 @@ def forgeries():                                        # 已知的两种伪造�
     # 仓库里存着的那批样张（testdata/attacks/，手机上的测试用的就是它们）：对照的要验得过，伪造的要认得出
     stored = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata", "attacks")
     files = json.load(open(os.path.join(stored, "attacks.json"), encoding="utf-8"))["files"]
-    assert sum(f["genuine"] for f in files.values()) >= 2 and sum(not f["genuine"] for f in files.values()) >= 4, "testdata/attacks/ 里的样张不全，运行 uv run tools/attacks.py make"
+    assert sum(f["genuine"] for f in files.values()) >= 2 and sum(not f["genuine"] for f in files.values()) >= 10, "testdata/attacks/ 里的样张不全，运行 uv run tools/attacks.py make"
     for name, f in files.items():
         try:
             got = S.check(os.path.join(stored, name), f["fingerprint"])
@@ -370,27 +371,21 @@ def forgeries():                                        # 已知的两种伪造�
             assert not f["genuine"], "对照的样张验不过：" + name
             continue
         assert f["genuine"] and got["没改过"] and got["签名者属实"] and got["和公布的指纹一致"] and got.get("第二签名", None) in ((True,) if f["pq"] else (None,)), "%s：%s" % (name, got)
-    # 找记录的规矩，用写出来的清单直接考：记录在当前声明里；经 parentOf 一路找到；这一串以外有别的声明、一个声明里两条记录、绕圈、两个来料，都不认
-    rec = {"v": 1, "commitments": [""] * 8}
-    a = lambda *x: {"assertions": [{"label": S.LABEL, "data": r} for r in x]}                        # noqa: E731
-    up = lambda *x: {"assertions": [], "ingredients": [{"relationship": "parentOf", "active_manifest": i} for i in x]}  # noqa: E731
-    assert S.find_record({"active_manifest": "A", "manifests": {"A": a(rec)}}) is rec
-    assert S.find_record({"active_manifest": "C", "manifests": {"A": a(rec), "B": up("A"), "C": up("B")}}) is rec
-    for bad in ({"active_manifest": "A", "manifests": {"X": a({"v": 1, "commitments": [""] * 8, "fake": 1}), "A": a(rec)}},
-                {"active_manifest": "A", "manifests": {"A": a(rec), "X": a(rec)}},
-                {"active_manifest": "A", "manifests": {"A": a(rec, rec)}},
-                {"active_manifest": "B", "manifests": {"A": up("B"), "B": up("A")}},
-                {"active_manifest": "B", "manifests": {"A": a(rec), "X": a(rec), "B": up("A", "X")}},
-                {"active_manifest": "B", "manifests": {"A": a(rec), "B": up("Z")}},
-                {"active_manifest": "B", "manifests": {"A": a(rec), "B": {"assertions": [], "ingredients": [{"relationship": "componentOf", "active_manifest": "A"}]}}},
-                {"manifests": {"A": a(rec)}},
-                {"active_manifest": "A", "manifests": {"A": a({"v": 2, "commitments": [""] * 8})}},
-                {"active_manifest": "A", "manifests": {"A": a({"v": 1, "commitments": [""] * 7})}}):
-        try:
-            S.find_record(bad)
-        except ValueError:
-            continue
-        raise AssertionError("不该认的清单被认了：%s" % json.dumps(bad)[:200])
+    # 两条规矩（找哪条记录、signer 怎么写才认）：照 testdata/attacks/rules.json 考。这份考题手机端和网页也在考，三处的结论必须相同
+    doc = json.load(open(os.path.join(stored, "rules.json"), encoding="utf-8"))
+    assert len(doc["stores"]) >= 50 and len(doc["signers"]) >= 28, "rules.json 里的考题少了"
+    bad = attacks.check_rules(doc)
+    assert not bad, "；".join(bad[:5])
+    fresh = attacks.rules(attacks.rules_pem())       # 仓库里存的那一份没有落后于 attacks.py 里写的（证书每次不同，只比题目和答案）
+    assert [(c["name"], c["want"]) for c in fresh["stores"]] == [(c["name"], c["want"]) for c in doc["stores"]], "rules.json 旧了，运行 uv run tools/attacks.py make"
+    assert [(c["name"], c["ok"]) for c in fresh["signers"]] == [(c["name"], c["ok"]) for c in doc["signers"]], "rules.json 旧了，运行 uv run tools/attacks.py make"
+    pem = S.Identity(pq=False).root
+    assert S.root_pem(S.der(pem.replace("\n", "\r\n"))) == pem, "交给库当信任锚的那一份，要是重新写出来的标准写法"
+    try:
+        S.find_record({"active_manifest": "A", "manifests": {"A": {"assertions": [{"label": S.LABEL, "data": {"v": 2}}]}}})
+        raise AssertionError("版本 2 不该认")
+    except S.NewerRecord as e:
+        assert "新版本" in str(e), "版本更新的记录要说是新版本写的，不能说成伪造"
 
 
 def vectors():                                          # tools/vectors.json 里的标准答案没有变
@@ -434,40 +429,78 @@ MUTANTS = [
     ("第二签名没包含文件", 'b"ocam/pq/1" + sha(core)', 'b"ocam/pq/1"'),
     ("多塞的字节被悄悄扔掉", "return b\"\".join(out) + jpg[q:]", "return b\"\".join(out) + jpg[p:]")]
 # 验证的那一半在 sign_demo.py 里，也要考
+# 没列进来的两处，改了也看不出来，不是漏了：der() 里 base64 中间的空白换成“什么空白都算”，后面严格解码照样拒绝；
+# “证书后面跟着别的字节”，解析证书的库自己就拒绝。手机端解析证书的库不拒绝，那一处在 tools/mutate_kt.py 里有
 SIGN_MUTANTS = [
-    ("公开记录从所有声明里找", "rec = find_record(doc); root", 'rec = next(a["data"] for m in ms for a in m["assertions"] if a["label"] == LABEL); root'),
+    ("公开记录从所有声明里找", "    rec = find_record(doc)\n", '    rec = next(a["data"] for m in ms for a in m["assertions"] if a["label"] == LABEL)\n'),
     ("多余的声明也认", 'if set(ms) != set(seen): raise ValueError("照片里有多余的声明")', "pass"),
-    ("signer 里放几张证书都行", 'if len(cs) != 1 or pem.count("BEGIN CERTIFICATE") != 1: raise ValueError("signer 里只能有一张证书")', "pass"),
-    ("一个声明里两条记录也认", "rec = got[0] if len(got) == 1 else None; break", "rec = got[0]; break"),
-    ("来料不看是不是 parentOf", 'if i.get("relationship") == "parentOf"]', "]")]
+    ("一个声明里两条记录也认", 'if len(got) != 1: raise ValueError("一个声明里有两条公开记录")', "pass"),
+    ("来料不看是不是 parentOf", 'if len(up) == 1 and up[0].get("relationship") == "parentOf" else None', "if len(up) == 1 else None"),
+    ("来料有两个就跟第一个走", 'if len(up) == 1 and up[0].get("relationship") == "parentOf" else None', 'if up and up[0].get("relationship") == "parentOf" else None'),
+    ("记录在别的声明里只当没有", 'if any(records(m) for m in ms.values()): raise ValueError("公开记录不在签名管着的声明里")', "pass"),
+    ("新版本写的记录说成格式不对", 'if rec["v"] > 1: raise NewerRecord("公开记录是新版本写的，这一版读不了")', "pass"),
+    ("版本写成 true 也认", "num = hit[0], lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)", "num = hit[0], lambda x: isinstance(x, (int, float))"),
+    ("记录里各项的格式不查", 'if rec["v"] != 1 or not good_record(rec): raise ValueError("公开记录的格式不对")', 'if rec["v"] != 1: raise ValueError("公开记录的格式不对")'),
+    ("承诺的长度不查", "for c in com: raw(c, 32)", "for c in com: isinstance(c, str) or raw(c, 0)"),
+    ("base64 有第二种写法也认", 'if b64(b) != text or len(b) != size: raise ValueError("公开记录的格式不对")', 'if len(b) != size: raise ValueError("公开记录的格式不对")'),
+    ("第二签名的算法不查", 'if not isinstance(pq, dict) or pq.get("alg") != "ML-DSA-65": return False', "if not isinstance(pq, dict): return False"),
+    ("第二把公钥的长度不查", 'raw(pq.get("pub"), PQ_PUB)', 'raw(pq.get("pub"), len(base64.b64decode(pq.get("pub") or "")))'),
+    ("第二签名的长度不查", 'if pq.get("sig") is not None: raw(pq["sig"], PQ_SIG)', "pass"),
+    ("记录里的时间说明不查", 'return good_time(rec.get("time"))', 'return isinstance(rec.get("time"), dict)'),
+    ("时间说明不查来源", ' or t.get("source") != "phone_clock"', ""),
+    ("时间说明不查写没写可以更改", ' or t.get("changeable") is not True', ""),
+    ("自动对时不查是不是布尔值", 'not isinstance(t.get("phone_auto"), bool)', "False"),
+    ("时间不查有没有这一天", "1 <= d <= days[mo - 1]", "1 <= d <= 31"),
+    ("闰年只看能不能被 4 整除", "29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28", "29 if y % 4 == 0 else 28"),
+    ("时区差多少都认", " or int(m.group(9)) > 59 or int(m.group(8)) * 60 + int(m.group(9)) > 18 * 60", ""),
+    ("手机时间后面多出字也认", 'm = PHONE_TIME.fullmatch(t["phone"])', 'm = PHONE_TIME.match(t["phone"])'),
+    ("核对时间不查格式", "if x is not None and not (m and _real(m)): return False", "if x is not None and not isinstance(x, str): return False"),
+    ("signer 只数 BEGIN CERTIFICATE 有几个", r'm = re.fullmatch(r"[ \t\r\n]*-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----[ \t\r\n]*", pem) if isinstance(pem, str) else None',
+     r'm = re.search(r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/= \t\r\n]+)-----END CERTIFICATE-----", pem) if isinstance(pem, str) and pem.count("BEGIN CERTIFICATE") == 1 else None'),
+    ("signer 前后别的空白也当空白", r'-----END CERTIFICATE-----[ \t\r\n]*", pem)', r'-----END CERTIFICATE-----\s*", pem)'),
+    ("signer 的 base64 有第二种写法也认", 'if not same or b64(d) != text: raise ValueError("signer 不是正好一张证书")', 'if not same: raise ValueError("signer 不是正好一张证书")'),
+    ("信任锚用记录里的原文，signer 也不查", "    root = der(rec.get(\"signer\")); pq = rec.get(\"pq\")\n    out = {\"没改过\": r.get_validation_state() != \"Invalid\"}\n    out[\"签名者属实\"] = Reader(p, context=cfg(root_pem(root)))",
+     "    root = x509.load_pem_x509_certificates(rec[\"signer\"].encode())[0].public_bytes(ser.Encoding.DER); pq = rec.get(\"pq\")\n    out = {\"没改过\": r.get_validation_state() != \"Invalid\"}\n    out[\"签名者属实\"] = Reader(p, context=cfg(rec[\"signer\"]))")]
 
 
-def mutate():
+def mutate(only=()):                                    # only：只跑名字里带这些字的几条（对照总是跑）。不给就全跑
     import shutil
     import subprocess
     here, missed = os.path.dirname(os.path.abspath(__file__)), 0
-    todo = [(n, o, w, "ocam_ref.py") for n, o, w in MUTANTS] + [(n, o, w, "sign_demo.py") for n, o, w in SIGN_MUTANTS]
-    for name, old, new, which in todo:
+    todo = [("对照：什么都不改", "", "", "ocam_ref.py")] + [(n, o, w, "ocam_ref.py") for n, o, w in MUTANTS] + [(n, o, w, "sign_demo.py") for n, o, w in SIGN_MUTANTS]
+    picked = [t for t in todo if not t[1] or not only or any(x in t[0] for x in only)]
+    assert len(picked) > 1, "没有哪一条的名字里带：" + "、".join(only)
+    for name, old, new, which in todo:                    # 开跑前先把每一条都对一遍：跑到一半才发现有一条对不上，前面的就白跑了
+        assert not old or open(here + "/" + which, encoding="utf-8").read().count(old) == 1, "参考代码变了，这一条要跟着改：" + name
+    for name, old, new, which in picked:
         src = open(here + "/" + which, encoding="utf-8").read()
-        assert src.count(old) == 1, "参考代码变了，这一条要跟着改：" + name
-        d = tempfile.mkdtemp()
+        base = tempfile.mkdtemp()                       # 和仓库一样的摆法：tools/ 和 testdata/attacks/，测试里按相对位置找样张
+        d = base + "/tools"
+        os.mkdir(d)
         for f in ("test_ref.py", "ocam_ref.py", "sign_demo.py", "attacks.py", "tsa_server.py", "vectors.json"):
             shutil.copy(here + "/" + f, d)
-        open(d + "/" + which, "w", encoding="utf-8").write(src.replace(old, new))
+        shutil.copytree(here + "/../testdata/attacks", base + "/testdata/attacks")
+        if old:
+            open(d + "/" + which, "w", encoding="utf-8").write(src.replace(old, new))
         r = subprocess.run([sys.executable, d + "/test_ref.py"], capture_output=True, text=True)
         hit = [x[4:40] for x in r.stdout.splitlines() if x.startswith("没过")]
+        shutil.rmtree(base)
+        if not old:                                     # 不改也有测试红，说明是搬过来的环境有问题，后面的“发现了”都不算数
+            if hit or r.returncode:
+                sys.exit("对照没过，下面的结果不能信：%s %s" % ("；".join(hit), r.stderr[-300:]))
+            print("通过    对照：什么都不改，全部通过", flush=True)
+            continue
         missed += not hit
         print("%s  %s → %s" % ("发现了" if hit else "没发现", name, "；".join(hit)), flush=True)
-        shutil.rmtree(d)
     sys.exit("%d 处没被发现，测试要补" % missed if missed else 0)
 
 
 if __name__ == "__main__":
     import time
-    if sys.argv[1:] == ["mutate"]:
-        mutate()
+    if sys.argv[1:2] == ["mutate"]:
+        mutate(sys.argv[2:])
     bad = 0
-    for name, f in [("标准答案没有变", vectors), ("签名：没改过、改一位、冒充、去掉第二签名、三种坏掉的时间戳网站", signatures), ("伪造：多塞一个声明、signer 里放两张证书都认得出，补过时间戳的照样认", forgeries), ("纠错在大噪声下的本事", ecc_power), *RULES]:
+    for name, f in [("标准答案没有变", vectors), ("签名：没改过、改一位、冒充、去掉第二签名、三种坏掉的时间戳网站", signatures), ("伪造：多塞一个声明、signer 里夹带别的证书都认得出，补过时间戳的照样认", forgeries), ("纠错在大噪声下的本事", ecc_power), *RULES]:
         t = time.time()
         try:
             f()
