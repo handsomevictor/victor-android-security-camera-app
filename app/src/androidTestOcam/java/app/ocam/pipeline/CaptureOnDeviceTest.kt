@@ -136,6 +136,7 @@ class CaptureOnDeviceTest {
         fun photos() = added().keys.filter { it.endsWith(".jpg") }.toSet()
         val before = photos()
         engine.paused = true                                            // 先不处理：看得见“拍完了、还没进相册”的那一刻
+        val pressedAt = System.currentTimeMillis(); val pressedUp = SystemClock.elapsedRealtime()
         scenario.onActivity(press)
         // 这一句要读磁盘，不能放进上游的 waitUntil（它在主线程上问）：在测试自己的线程上等
         val deadline = SystemClock.uptimeMillis() + 30_000
@@ -167,7 +168,12 @@ class CaptureOnDeviceTest {
         val origin = JSONObject(opened!!.opened.box.getValue("origin").value)
         assertEquals(row.no, origin.getInt("no"))
         assertEquals("$how：处理时不该出错", 0, origin.getJSONArray("errors").length())
-        assertTrue("$how：拍摄时间应该是刚才", Math.abs(row.taken - System.currentTimeMillis()) < 10 * 60_000L)
+        // 拍摄时间就是按快门的那一刻（定时拍的晚几秒）。和按之前读的钟比，不和现在比：处理要多久、模拟器的钟中途被系统校没校，都不该影响这一条
+        val now = System.currentTimeMillis()
+        val jumped = (now - pressedAt) - (SystemClock.elapsedRealtime() - pressedUp)
+        if (Math.abs(jumped) > 30_000) android.util.Log.w("ocam-test", "$how：从按快门到现在，模拟器的钟被改了 ${jumped / 1000} 秒")
+        assertTrue("$how：拍摄时间应该是按快门的那一刻：差了 ${(row.taken - pressedAt) / 1000} 秒（到现在过了 ${(now - pressedAt) / 1000} 秒，其间钟被改了 ${jumped / 1000} 秒）",
+            row.taken - pressedAt in -2_000L..60_000L)
         waitUntil(scenario, "$how：缩略图换成相册里的地址", 30_000) { it.camConfig.lastCapturedItem?.uri == Uri.parse(row.uri) }
         return row
     }
