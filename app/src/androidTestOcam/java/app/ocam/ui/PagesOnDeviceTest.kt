@@ -276,6 +276,37 @@ class PagesOnDeviceTest {
         }
     }
 
+    /** F4：手填的 IMEI 不对（不是 15 位，或者校验位对不上）时，在那一格下面说明，窗口不关，什么都不存；改对了才存。 */
+    @Test fun securityPage_aWrongImei_isExplained_andNothingIsSaved_untilItIsRight() {
+        val sample = "490154203237518"                                 // 公开文档里常用的示例 IMEI，不是哪台手机的
+        val before = listOf(Prefs(app).text("imei1"), Prefs(app).text("serial"))
+        ActivityScenario.launch(SecurityActivity::class.java).use { scenario ->
+            scenario.onActivity { a -> all(item(a, "hwid")).drop(1).first { it.isClickable }.performClick() }      // 左边的字：点了填写（右边是开关）
+            fun everything(): List<View> = android.view.inspector.WindowInspector.getGlobalWindowViews().flatMap(::all)
+            fun fields(): List<EditText> = everything().filterIsInstance<EditText>().filter { it.isShown }
+            fun said(): Boolean = everything().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == app.getString(R.string.ocam_imei_wrong) }
+            until("填硬件号码的窗口出现") { fields().size == 3 }
+            val imei1 = onMain { fields().first { it.tag == "imei1" } }
+            val serial = onMain { fields().first { it.tag == "serial" } }
+            val save = onMain { everything().filterIsInstance<Button>().first { it.isShown && it.text.toString() == app.getString(R.string.ocam_save) } }
+            for (wrong in listOf(sample.dropLast(1), sample.dropLast(1) + "9")) {      // 少一位；最后一位校验位不对
+                onMain { imei1.setText(wrong); serial.setText("SN-1"); save.performClick() }
+                until("说这个 IMEI 不对：$wrong") { said() }
+                assertTrue("窗口还开着，能接着改", onMain { imei1.isShown })
+                assertEquals("什么都没存，连填对了的序列号也没存", before, listOf(Prefs(app).text("imei1"), Prefs(app).text("serial")))
+            }
+            onMain { imei1.setText(sample); save.performClick() }
+            until("改对了，窗口关了") { fields().isEmpty() }
+            assertEquals(listOf(sample, "SN-1"), listOf(Prefs(app).text("imei1"), Prefs(app).text("serial")))
+            // 不填也可以：清空以后能存
+            scenario.onActivity { a -> all(item(a, "hwid")).drop(1).first { it.isClickable }.performClick() }      // 左边的字：点了填写（右边是开关）
+            until("窗口又出现") { fields().size == 3 }
+            onMain { fields().first { it.tag == "imei1" }.setText(""); everything().filterIsInstance<Button>().first { it.isShown && it.text.toString() == app.getString(R.string.ocam_save) }.performClick() }
+            until("空着能存，窗口关了") { fields().isEmpty() }
+            assertEquals("", Prefs(app).text("imei1"))
+        }
+    }
+
     // ---------- F19 ----------
 
     private val launcher: Intent get() = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

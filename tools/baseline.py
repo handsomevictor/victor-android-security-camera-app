@@ -28,7 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PKG = "app.ocam.dev"
 OUT = ROOT / "app/src/ocam/baselineProfiles/baseline-prof.txt"
 WALK = ["app.ocam.ui.PagesOnDeviceTest", "app.ocam.ui.LooksOnDeviceTest", "app.ocam.ui.SettingsPageOnDeviceTest",
-        "app.ocam.ui.CameraScreenOnDeviceTest#photoTools_exposureTimerRatioGridLocation_takeEffect"]
+        "app.ocam.ui.CameraScreenOnDeviceTest#photoTools_exposureTimerAspectGridLocation_takeEffect"]
 # 留下哪些：我们自己的、上游的，和界面一打开就用到的库。别的（系统自己的类）系统早就编译好了，写进来没有用
 KEEP = ("Lapp/ocam/", "Lapp/grapheneos/camera/", "Landroidx/", "Lkotlin/", "Lkotlinx/", "Lcom/google/android/material/", "Lcom/google/common/")
 # 测试自己的类也在 app.ocam、app.grapheneos.camera 这两个包里：照源码目录里的文件名去掉
@@ -103,16 +103,21 @@ def export():
     emu("shell", "cmd", "package", "compile", "--reset", PKG)
     for _ in range(5):
         emu("shell", "am", "force-stop", PKG)
-        emu("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PKG)
+        emu("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", PKG + "/app.grapheneos.camera.ui.activities.MainActivity")      # 调试版有两个桌面入口（相机、自检）：指明开相机
         time.sleep(4)
     save()
     print("把功能走一遍（约 4 分钟）")
     r = subprocess.run([sys.executable, str(ROOT / "tools/emu.py"), "test", *WALK], capture_output=True, text=True, timeout=1800)
-    tail = (r.stdout + r.stderr).strip().splitlines()[-1:]
+    out = r.stdout + r.stderr
+    tail = out.strip().splitlines()[-1:]
     if r.returncode or not any(t.startswith("OK (") for t in tail):
-        sys.exit("走一遍的测试没全过，不导出：\n" + (r.stdout + r.stderr)[-1500:])
+        sys.exit("走一遍的测试没全过，不导出：\n" + out[-1500:])
+    # 名字写错的测试不会报错，只会“跑了 0 条”：上面每一项都得真的跑到（第一次导出时就有一项因为名字错了没跑）
+    for w in WALK:
+        if w.split("#")[0] + ":" not in out or "OK (0 tests)" in out:
+            sys.exit("走一遍的测试里有一项没跑到（名字对不对？）：%s\n%s" % (w, out[-800:]))
     # 测试跑完进程就没了，它记的那些在退出前已经存过；再冷启动一次，把最后一段也存下来
-    emu("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PKG)
+    emu("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", PKG + "/app.grapheneos.camera.ui.activities.MainActivity")      # 调试版有两个桌面入口（相机、自检）：指明开相机
     time.sleep(4)
     save()
     emu("shell", "pm", "dump-profiles", "--dump-classes-and-methods", PKG)

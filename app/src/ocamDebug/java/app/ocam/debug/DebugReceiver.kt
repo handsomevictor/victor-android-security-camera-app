@@ -54,6 +54,7 @@ class DebugReceiver : BroadcastReceiver() {
             val uri = engine.open(Date(base + i * 1000L), ".jpg", "", null, null) ?: continue
             app.contentResolver.openAssetFileDescriptor(uri, "w")!!.use { var off = 0; while (off != jpg.size) off += Os.write(it.fileDescriptor, jpg, off, jpg.size - off) }
             removePendingFlagFromUri(app.contentResolver, uri)
+            android.util.Log.i("ocam", "inject ${i + 1}/${files.size}")       // 测试脚本没等到照片时，靠这一行分清是“没送进来”还是“送进来以后丢了”
         }
     }
 

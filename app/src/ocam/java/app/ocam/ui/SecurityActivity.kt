@@ -8,6 +8,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 import app.grapheneos.camera.R
+import app.ocam.Luhn
 import app.ocam.Prefs
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
@@ -116,11 +117,24 @@ class SecurityActivity : AppCompatActivity() {
             box.addView(layout, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.topMargin = (8 * d).toInt() })
             name to input as EditText
         }
-        MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(title)
             .setView(box)
             .setNegativeButton(R.string.ocam_cancel, null)
-            .setPositiveButton(R.string.ocam_save) { _, _ -> for ((name, input) in inputs) prefs.setText(name, input.text.toString().trim()); done() }
+            .setPositiveButton(R.string.ocam_save, null)
             .show()
+        // “保存”自己接过来：IMEI 填了但不对（不是 15 位数字，或者最后一位校验位对不上）就在那一格下面说明，不关窗口，什么都不存
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            var ok = true
+            for ((name, input) in inputs) {
+                val bad = name.startsWith("imei") && input.text.toString().trim().let { it.isNotEmpty() && !Luhn.imeiOk(it) }
+                (input.parent.parent as? TextInputLayout)?.error = if (bad) getString(R.string.ocam_imei_wrong) else null
+                if (bad) ok = false
+            }
+            if (!ok) return@setOnClickListener
+            for ((name, input) in inputs) prefs.setText(name, input.text.toString().trim())
+            dialog.dismiss()
+            done()
+        }
     }
 }

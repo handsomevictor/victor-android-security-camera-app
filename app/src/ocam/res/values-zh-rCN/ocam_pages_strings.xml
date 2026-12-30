@@ -43,6 +43,7 @@
     <string name="ocam_item_camera_sub">镜头、变焦、ISO、快门</string>
     <string name="ocam_imei1">IMEI 1</string>
     <string name="ocam_imei2">IMEI 2</string>
+    <string name="ocam_imei_wrong">这个 IMEI 不对。它是 15 位数字，请逐位核对</string>
     <string name="ocam_serial">序列号</string>
     <string name="ocam_edit_of">填写%1$s</string>
     <string name="ocam_switch_of">%1$s，开关</string>

@@ -54,6 +54,34 @@ object Hooks {
      */
     @JvmField @Volatile var welcome = true
 
+    /** 从进程启动到画出第一帧、到相机画面出来，各用了多少毫秒。0 是还没到。只在进程里第一次打开相机时量。 */
+    @Volatile @JvmField var firstFrameMs = 0L
+    @Volatile @JvmField var previewMs = 0L
+    private var timing = false
+
+    /**
+     * F25-6 要在手机上量冷启动。手机上只读得到这个 App 自己的日志，所以自己记：试用版和调试版各写一行，只有毫秒数。正式版不写。
+     * 从进程启动算起，比“手指点图标”晚几十毫秒（系统起进程之前的那一段），几次之间比较、和目标比都够用。
+     */
+    private fun timeStart(a: MainActivity) {
+        if (timing) return
+        timing = true
+        val born = android.os.Process.getStartUptimeMillis()
+        val say = BuildConfig.BUILD_TYPE != "release"
+        try {
+            android.view.Choreographer.getInstance().postFrameCallback {
+                firstFrameMs = android.os.SystemClock.uptimeMillis() - born
+                if (say) android.util.Log.i("ocam", "start: first frame $firstFrameMs ms")
+            }
+            a.previewView.previewStreamState.observe(a) { state ->
+                if (previewMs == 0L && state == androidx.camera.view.PreviewView.StreamState.STREAMING) {
+                    previewMs = android.os.SystemClock.uptimeMillis() - born
+                    if (say) android.util.Log.i("ocam", "start: preview $previewMs ms")
+                }
+            }
+        } catch (e: RuntimeException) { /* 量不了就不量，相机照样能用 */ }
+    }
+
     /** 进程启动时登记一次（从 StageProvider.onCreate，比上游的 App.onCreate 早）。 */
     fun install(context: Context) {
         val app = context.applicationContext as Application
@@ -80,7 +108,7 @@ object Hooks {
             }
             override fun onActivityDestroyed(a: Activity) { screens.remove(a) }
             override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) { if (a is MainActivity) MorePage.back(a) }
+            override fun onActivityResumed(a: Activity) { if (a is MainActivity) { MorePage.back(a); timeStart(a) } }
             override fun onActivityPaused(a: Activity) { if (a is MainActivity) { Busy.touching = false; Busy.recording = false } }      // 离开相机：手指抬没抬、录像停没停，都不用再让路
             override fun onActivityStopped(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) {}

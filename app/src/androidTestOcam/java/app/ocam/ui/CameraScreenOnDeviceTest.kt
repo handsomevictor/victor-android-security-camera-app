@@ -26,7 +26,9 @@ import app.grapheneos.camera.CamConfig
 import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.R
 import app.grapheneos.camera.ScreenAwakeRule
+import app.ocam.Hooks
 import app.ocam.NoMainThreadWork
+import app.ocam.NoTraffic
 import app.grapheneos.camera.awaitOutputSettled
 import app.grapheneos.camera.awaitRecordingStarted
 import app.grapheneos.camera.recordASecond
@@ -59,6 +61,7 @@ class CameraScreenOnDeviceTest {
         Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     @get:Rule val screenAwake = ScreenAwakeRule()
     @get:Rule val noMainThreadWork = NoMainThreadWork()
+    @get:Rule val noTraffic = NoTraffic()                               // F7-3：拍照、处理从头到尾，这个 App 一个字节都没发出去
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app: Context = instrumentation.targetContext
@@ -234,6 +237,12 @@ class CameraScreenOnDeviceTest {
             // 位置：打开、关上（权限测试开头已经给了）
             pick(scenario, R.string.ocam_tool_location, 1)
             waitUntil(scenario, "位置打开") { it.camConfig.requireLocation }
+            // 位置只进锁盒。“安全”页里锁盒的“位置”关着时，上游那一半开着也哪里都不会记：这里得显示“关”，不能骗人
+            scenario.onActivity { a -> Prefs(a).setItem("place", false); Chrome.of(a)!!.refresh() }
+            scenario.onActivity { a -> assertEquals("锁盒里的位置关了，选中的应该是“关”", 0, a.findViewById<OptionRow>(R.id.ocam_options).chips.selected) }
+            // 在这里点“开”：两样都开
+            scenario.onActivity { a -> a.findViewById<OptionRow>(R.id.ocam_options).chips.getChildAt(1).performClick() }
+            waitUntil(scenario, "点了“开”，锁盒里的位置也开了") { Prefs(it).item("place") && it.camConfig.requireLocation && it.findViewById<OptionRow>(R.id.ocam_options).chips.selected == 1 }
             pick(scenario, R.string.ocam_tool_location, 0)
             waitUntil(scenario, "位置关上") { !it.camConfig.requireLocation }
 
@@ -530,6 +539,14 @@ class CameraScreenOnDeviceTest {
         }
     }
 
+    /** F25-6 要在手机上量冷启动：第一次打开相机时记下到第一帧、到相机画面出来各用了多久（[Hooks.firstFrameMs]、[Hooks.previewMs]）。 */
+    @Test fun theFirstOpen_isTimed_toTheFirstFrame_andToThePreview() {
+        launch().use { scenario ->
+            waitUntil(scenario, "两个时间都记下了", 30_000) { Hooks.firstFrameMs > 0 && Hooks.previewMs > 0 }
+            assertTrue("先有第一帧，后有相机画面", Hooks.firstFrameMs <= Hooks.previewMs)
+        }
+    }
+
     @Test fun gestures_canBeReversedAndInterrupted_withoutJumps_andTapsAlwaysWork() {
         launch().use { scenario ->
             mode(scenario, CameraMode.CAMERA)
@@ -539,6 +556,7 @@ class CameraScreenOnDeviceTest {
                 try { gestures(scenario); break } catch (e: AssertionError) {
                     if (worstGap <= 36) throw e
                     stalls.add("有一帧隔了 $worstGap 毫秒，这时：${e.message?.take(160)}")
+                    android.util.Log.w("ocam-test", "手势测试重录第 ${stalls.size} 次：${stalls.last()}")      // 最后过了也留个痕迹，事后查得到
                     if (stalls.size >= 6) throw AssertionError("模拟器一直在掉帧，录了 6 次都没过，这一条量不了（电脑上是不是有别的重活在跑）：$stalls", e)
                     tools(scenario, false)
                     SystemClock.sleep(2_000)

@@ -29,6 +29,7 @@ import app.grapheneos.camera.CameraMode
 import app.grapheneos.camera.ImmediateTunePlayer
 import app.grapheneos.camera.ScreenAwakeRule
 import app.ocam.NoMainThreadWork
+import app.ocam.NoTraffic
 import app.grapheneos.camera.awaitConfirmScreen
 import app.grapheneos.camera.awaitModeTabs
 import app.grapheneos.camera.awaitOutputSettled
@@ -67,6 +68,7 @@ class CaptureOnDeviceTest {
     @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
     @get:Rule val screenAwake = ScreenAwakeRule()
     @get:Rule val noMainThreadWork = NoMainThreadWork()
+    @get:Rule val noTraffic = NoTraffic()                               // F7-3：拍照、处理从头到尾，这个 App 一个字节都没发出去
 
     private val app: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val resolver: ContentResolver = app.contentResolver

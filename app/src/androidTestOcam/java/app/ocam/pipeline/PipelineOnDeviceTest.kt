@@ -20,6 +20,7 @@ import app.grapheneos.camera.capturer.DEFAULT_MEDIA_STORE_CAPTURE_PATH
 import app.grapheneos.camera.util.removePendingFlagFromUri
 import app.ocam.Busy
 import app.ocam.Hooks
+import app.ocam.NoTraffic
 import app.ocam.Notices
 import app.ocam.Prefs
 import app.ocam.crypto.RecoveryText
@@ -56,6 +57,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class PipelineOnDeviceTest {
+    @get:org.junit.Rule val noTraffic = NoTraffic()                     // F7-3：后台处理从头到尾，这个 App 一个字节都没发出去
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app: Context = inst.targetContext
     private val resolver: ContentResolver = app.contentResolver

@@ -43,6 +43,7 @@
     <string name="ocam_item_camera_sub">Lens, zoom, ISO, shutter</string>
     <string name="ocam_imei1">IMEI 1</string>
     <string name="ocam_imei2">IMEI 2</string>
+    <string name="ocam_imei_wrong">This isn\'t a valid IMEI. It has 15 digits; check each one</string>
     <string name="ocam_serial">Serial number</string>
     <string name="ocam_edit_of">Edit %1$s</string>
     <string name="ocam_switch_of">%1$s, switch</string>

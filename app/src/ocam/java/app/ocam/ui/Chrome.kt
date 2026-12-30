@@ -254,7 +254,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
             mode = cfg.currentMode, video = cfg.isVideoMode, qr = cfg.isQRMode, recording = a.videoCapturer.isRecording, counting = a.cdTimer.isRunning,
             shutter = a.captureButton.visibility == View.VISIBLE && a.threeButtons.visibility == View.VISIBLE, videoOnly = a.requiresVideoModeOnly,
             flash = cfg.flashMode, flashOk = cfg.isFlashAvailable, torch = cfg.isTorchOn, wide = cfg.aspectRatio == AspectRatio.RATIO_16_9, grid = cfg.gridType,
-            timer = a.timerDuration, location = cfg.requireLocation, audio = cfg.includeAudio, eis = cfg.enableEIS, eisOk = cfg.isVideoMode && cfg.canApplyVideoStabilization(),
+            timer = a.timerDuration, location = cfg.requireLocation && prefs.item("place"), audio = cfg.includeAudio, eis = cfg.enableEIS, eisOk = cfg.isVideoMode && cfg.canApplyVideoStabilization(),
             quality = spinner.selectedItemPosition, qualities = qualities,
             exposure = ex?.exposureCompensationIndex ?: 0, exposureLo = ex?.exposureCompensationRange?.lower ?: 0, exposureHi = ex?.exposureCompensationRange?.upper ?: 0,
             exposureStep = ex?.exposureCompensationStep?.toFloat() ?: 0f,
@@ -455,7 +455,14 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
                 var tries = 0
                 while (cfg.gridType != want && tries++ < CamConfig.GridType.entries.size) button.performClick()      // 上游是点一下换一种
             }
-            LOCATION -> if ((i == 1) != s.location) dialog.locToggle.let { it.isChecked = s.location; it.performClick() }
+            // 位置只进加密的锁盒，EXIF 里不留。所以“开着”要两样都开：上游问系统要位置，“安全”页里锁盒的“位置”那一项也开。
+            // 只开一样时哪里都不会记，这里就得显示“关”；在这里点“开”，把两样都打开
+            LOCATION -> {
+                val want = i == 1
+                if (want && !prefs.item("place")) prefs.setItem("place", true)
+                if (want != cfg.requireLocation) dialog.locToggle.let { it.isChecked = cfg.requireLocation; it.performClick() }
+                else refresh()                                        // 上游那一半没变（只补开了锁盒那一项）：自己刷新一次
+            }
             SOUND -> if ((i == 1) != s.audio) dialog.includeAudioToggle.let { if (it.isChecked != s.audio) it.isChecked = s.audio; it.performClick() }
             // 防抖：上游听的是开关“变了”。开关的样子万一和设置对不上，先拨回去再拨过来，让它听得到
             STEADY -> if ((i == 1) != s.eis) dialog.enableEISToggle.let { sw: MaterialSwitch -> if (sw.isChecked == (i == 1)) sw.isChecked = !sw.isChecked; sw.isChecked = (i == 1) }
