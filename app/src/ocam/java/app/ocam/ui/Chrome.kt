@@ -41,11 +41,19 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
+/** 给相机发变焦、曝光，和读变焦，排队用的那一个后台线程，见 Chrome.zoomWant。 */
+private val zoomWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ocam-zoom").apply { isDaemon = true } }
+/** 给相机发变焦，两次之间至少隔这么多毫秒（相机一秒 30 帧）。 */
+private const val ZOOM_EVERY = 33L
+/** 设一次变焦超过这么多毫秒，就算“慢相机”。 */
+private const val ZOOM_SLOW = 60L
+
 /**
  * 拍照界面的样子和手势（F22、F25），照 design/DESIGN.md。上游的逻辑一行不重写：
  * 这里只读它的状态来画，要改设置时去点它设置面板里的那个控件（面板本身从不显示）。
  * 每个相机界面（MainActivity 和它的子类）各有一个，由 [attach] 在 onActivityPostCreated 时接上。
  */
+
 class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag {
     private val d = a.resources.displayMetrics.density
     private val root: CameraRoot = a.findViewById(R.id.root)
@@ -72,7 +80,18 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     /** 工具排开了多少：0 收起，1 全开。手指拖的时候直接改它，松手以后弹簧带着走。 */
     private val open = Spring(0f) { applyOpen(it) }
     /** 变焦走的是倍数的对数：从 1 到 3 和从 3 到 9 看起来一样快。 */
-    private val zoomTo = Spring(0f, unit = 0.0005f) { cfg.camera?.cameraControl?.setZoomRatio(exp(it)) }
+    /** unit 是“差多少就算到了”：0.004 约等于倍数差 0.4%，眼睛看不出来。以前是 0.0005，弹簧的尾巴要拖好几秒，这几秒里一直在给相机发几乎一样的倍数。 */
+    private val zoomTo = Spring(0f, unit = 0.004f) { setZoom(exp(it)) }
+    /**
+     * 变焦的读和写都不在主线程上做。夜景这类模式用的是手机厂商的相机扩展，CameraX 每读一次变焦、每设一次倍数，
+     * 都要先去问厂商的服务“变焦范围是多少”，一问就是几百毫秒。放在主线程上，拖一下变焦界面就卡好几秒（2026-12-31 真机上量到的）。
+     * 写：只留最新的那个倍数，后台一个线程挨个送。读：[zoomLive] 每台相机只取一次，之后的值由它自己送来（[zoomNow]）。
+     */
+    private val zoomWant = java.util.concurrent.atomic.AtomicReference<Pair<androidx.camera.core.CameraControl, Float>?>(null)
+    private var zoomLive: androidx.lifecycle.LiveData<ZoomState>? = null
+    private var zoomNow: ZoomState? = null
+    /** 这台相机设一次变焦要很久（厂商扩展，一次三四百毫秒）：点预设就一步到位，不做动画，免得被切成三四跳。换相机时重新量。 */
+    @Volatile private var zoomSlow = false
     private var dragBase = 0f
     private var dragging = false
     private var tool: String? = null
@@ -81,7 +100,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private var camera: Camera? = null
     private var zoomSegment = -1
     private var flashIcon = 0
-    private val zoomWatch = Observer<ZoomState> { refresh() }
+    private val zoomWatch = Observer<ZoomState> { zoomNow = it; app.ocam.Stall.note("zoom now %.2f".format(it.zoomRatio)); refresh() }
     private var badgeFor: Uri? = null
     private val done = Engine.Listener { _, _ -> badgeFor = null; refresh() }
     /** 定时的几档，照上游的下拉框：关、3、5、8、10 秒。 */
@@ -119,7 +138,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         toolRow.onPick = ::onTool
         zoom.onPick = ::onZoom
         options.chips.onPick = ::onOption
-        options.slider.onChange = { i -> cfg.camera?.cameraControl?.setExposureCompensationIndex(i); later() }
+        options.slider.onChange = { i -> setExposure(i); later() }
 
         // 快门：手指碰到的那一帧就缩一点、震一下，松手才拍（点击还是上游的）
         val press = Press(a.captureButton)
@@ -235,18 +254,50 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         toolsButton.contentDescription = a.getString(if (c > 0.5f) R.string.ocam_tools_close else R.string.ocam_tools)
     }
 
+    /** 曝光也一样：只留最新的那一档，后台送。 */
+    private val exposureWant = java.util.concurrent.atomic.AtomicReference<Pair<androidx.camera.core.CameraControl, Int>?>(null)
+
+    private fun setExposure(index: Int) {
+        val control = cfg.camera?.cameraControl ?: return
+        if (exposureWant.getAndSet(control to index) != null) return
+        zoomWorker.execute {
+            val (c, i) = exposureWant.getAndSet(null) ?: return@execute
+            try { c.setExposureCompensationIndex(i) } catch (e: RuntimeException) { /* 相机正好关了：这一下不算 */ }
+        }
+    }
+
+    private fun setZoom(ratio: Float) {
+        val control = cfg.camera?.cameraControl ?: return
+        if (zoomWant.getAndSet(control to ratio) != null) return          // 后台那一趟还没取走：换成最新的就行
+        zoomWorker.execute {
+            val (c, r) = zoomWant.getAndSet(null) ?: return@execute
+            val t = android.os.SystemClock.uptimeMillis()
+            try { c.setZoomRatio(r) } catch (e: RuntimeException) { /* 相机正好关了：这一下不算 */ }
+            val took = android.os.SystemClock.uptimeMillis() - t
+            app.ocam.Stall.note("zoom set %.2f took %d".format(r, took))
+            if (took > ZOOM_SLOW) zoomSlow = true
+            // 相机一秒出 30 帧，发得比这更密没有用，只会让画面一顿一顿。中间来的新倍数只留最后一个
+            if (took < ZOOM_EVERY) try { Thread.sleep(ZOOM_EVERY - took) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+        }
+    }
+
     // ---------- 读上游的状态 ----------
 
     private fun snapshot(): State? {
         if (a.isDestroyed) return null
         val cam = cfg.camera
         if (cam !== camera) {                                            // 换了镜头或模式：相机是新的，变焦要重新盯
-            camera?.cameraInfo?.zoomState?.removeObserver(zoomWatch)
+            zoomLive?.removeObserver(zoomWatch)
+            zoomLive = null; zoomSlow = false                             // zoomNow 先留着旧的：新相机的值几百毫秒后才到，这中间变焦的几档不该缩成一档
             camera = cam
-            cam?.cameraInfo?.zoomState?.observe(a, zoomWatch)
+            app.ocam.Stall.note("camera ${if (cam == null) "gone" else "new"} mode ${cfg.currentMode}")
+            if (cam != null) zoomWorker.execute {
+                val live = try { cam.cameraInfo.zoomState } catch (e: RuntimeException) { return@execute }
+                a.runOnUiThread { if (camera === cam && !a.isDestroyed) { zoomLive = live; live.observe(a, zoomWatch) } }
+            }
         }
         val ex = cam?.cameraInfo?.exposureState
-        val z = cam?.cameraInfo?.zoomState?.value
+        val z = zoomNow
         val spinner = a.settingsDialog.videoQualitySpinner
         val qualities = (0 until (spinner.adapter?.count ?: 0)).map { spinner.adapter.getItem(it).toString() }
         val item = cfg.lastCapturedItem
@@ -289,6 +340,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         last = s
         Busy.recording = s.recording
         if (was != null) {
+            if (s.mode != was.mode) app.ocam.Stall.note("mode ${was.mode} -> ${s.mode}")
             if (s.mode != was.mode) { a.tabLayout.performHapticFeedback(HapticFeedbackConstants.SEGMENT_TICK); if (open.target > 0f) close() }     // 换模式：震一下，工具排收起
             if ((s.recording && !was.recording) || !canOpen(s)) if (open.target > 0f) close()
         }
@@ -387,6 +439,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private fun onZoom(i: Int) {
         val stop = stops.getOrNull(i) ?: return
         val now = last?.zoom ?: 1f
+        if (zoomSlow) { zoomTo.set(ln(stop)); return }
         zoomTo.set(ln(now))
         zoomTo.go(ln(stop))
     }

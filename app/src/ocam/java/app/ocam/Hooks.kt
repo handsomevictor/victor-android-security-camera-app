@@ -74,6 +74,7 @@ object Hooks {
                 if (say) android.util.Log.i("ocam", "start: first frame $firstFrameMs ms")
             }
             a.previewView.previewStreamState.observe(a) { state ->
+                Stall.note("preview $state")
                 if (previewMs == 0L && state == androidx.camera.view.PreviewView.StreamState.STREAMING) {
                     previewMs = android.os.SystemClock.uptimeMillis() - born
                     if (say) android.util.Log.i("ocam", "start: preview $previewMs ms")
@@ -86,6 +87,7 @@ object Hooks {
     fun install(context: Context) {
         val app = context.applicationContext as Application
         if (BuildConfig.DEBUG) Strict.install()
+        if (BuildConfig.BUILD_TYPE == "trial") Stall.install(app)
         Prefs.warm(app)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             // 第一次从桌面图标打开：先出用户须知（F19）。这个相机界面不往下走了，须知点完再重新打开一个

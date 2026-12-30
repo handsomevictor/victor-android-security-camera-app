@@ -178,7 +178,8 @@
                     app:layout_constraintEnd_toEndOf="@id/preview"
                     app:layout_constraintBottom_toBottomOf="@id/preview"/>
 
-                <ImageView
+                <!-- 换模式时盖在画面上的模糊图。上游的是 ImageView；换成我们的子类，模糊得看得出来，消失时淡出。见 app/ocam/ui/Veil.kt -->
+                <app.ocam.ui.Veil
                     android:id="@+id/main_overlay"
                     android:scaleType="fitStart"
                     android:layout_width="0dp"

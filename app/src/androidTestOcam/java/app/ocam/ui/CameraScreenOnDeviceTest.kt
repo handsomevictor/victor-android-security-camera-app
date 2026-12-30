@@ -741,4 +741,70 @@ class CameraScreenOnDeviceTest {
             }
         }
     }
+
+    /**
+     * 相机慢的时候，界面不能跟着卡。夜景这类模式用的是手机厂商的相机扩展，每读一次、每设一次变焦都要几百毫秒；
+     * 模拟器没有这种相机，所以这里包一层假的：读变焦、设变焦各要 300 毫秒。
+     * 2026-12-31 在真机上量到过：一动变焦界面卡 1.8 秒，就是因为这两件事是在主线程上做的。
+     */
+    @Test fun aSlowCamera_neverHoldsUpTheScreen() {
+        launch().use { scenario ->
+            ready(scenario)
+            val reads = java.util.concurrent.atomic.AtomicInteger()
+            val writes = java.util.concurrent.CopyOnWriteArrayList<Float>()
+            val onMain = java.util.concurrent.atomic.AtomicInteger()
+            fun slow() {
+                val ours = Thread.currentThread().stackTrace.any { it.className.startsWith("app.ocam.ui.Chrome") }
+                if (ours && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) onMain.incrementAndGet()
+                SystemClock.sleep(300)
+            }
+            lateinit var real: androidx.camera.core.Camera
+            scenario.onActivity { a ->
+                real = a.camConfig.camera!!
+                val info = object : androidx.camera.core.CameraInfo by real.cameraInfo {
+                    override fun getZoomState(): androidx.lifecycle.LiveData<androidx.camera.core.ZoomState> { reads.incrementAndGet(); slow(); return real.cameraInfo.zoomState }
+                }
+                val control = object : androidx.camera.core.CameraControl by real.cameraControl {
+                    override fun setZoomRatio(ratio: Float): com.google.common.util.concurrent.ListenableFuture<Void> { writes.add(ratio); slow(); return real.cameraControl.setZoomRatio(ratio) }
+                }
+                a.camConfig.camera = object : androidx.camera.core.Camera by real {
+                    override fun getCameraInfo(): androidx.camera.core.CameraInfo = info
+                    override fun getCameraControl(): androidx.camera.core.CameraControl = control
+                }
+            }
+            try {
+                var worst = 0L
+                scenario.onActivity { a ->
+                    repeat(5) { val t = SystemClock.uptimeMillis(); Chrome.of(a)!!.refresh(); worst = maxOf(worst, SystemClock.uptimeMillis() - t) }
+                }
+                assertTrue("刷新界面不该等相机：最慢一次 $worst 毫秒", worst < 100)
+                waitUntil(scenario, "换了相机以后，变焦是在后台读到的", 10_000) { reads.get() >= 1 }
+                var chips = 0
+                scenario.onActivity { chips = it.findViewById<Chips>(R.id.ocam_zoom).childCount }
+                assertTrue("换相机的那一会儿，变焦的几档不该缩没了", chips >= 1)
+                if (chips >= 2) {
+                    fun tap(i: Int): Long {
+                        var took = 0L
+                        scenario.onActivity { a -> val t = SystemClock.uptimeMillis(); a.findViewById<Chips>(R.id.ocam_zoom).getChildAt(i).performClick(); took = SystemClock.uptimeMillis() - t }
+                        return took
+                    }
+                    val first = tap(chips - 1)
+                    assertTrue("点一档变焦不该等相机：用了 $first 毫秒", first < 100)
+                    waitUntil(scenario, "倍数送到了相机，动画也停了", 20_000) { writes.isNotEmpty() && !Chrome.of(it)!!.moving }
+                    SystemClock.sleep(1200)                             // 后台最后那一趟送完
+                    assertTrue("慢相机不该被塞一串指令：送了 ${writes.size} 次 $writes", writes.size <= 6)
+                    assertTrue("最后送到的是点的那一档：$writes", writes.last() > 1.5f)
+                    // 已经知道这台相机慢了：再点就一步到位，只送一次
+                    val before = writes.size
+                    val second = tap(0)
+                    assertTrue("第二次点也不该等相机：用了 $second 毫秒", second < 100)
+                    SystemClock.sleep(1500)
+                    assertEquals("慢相机上点一档，只送一次：$writes", before + 1, writes.size)
+                    assertEquals("送的就是那一档", 1f, writes.last(), 0.01f)
+                }
+                assertEquals("我们的界面读变焦、设变焦，没有一次是在主线程上做的", 0, onMain.get())
+                assertTrue("每台相机只读一次变焦，读了 ${reads.get()} 次", reads.get() <= 2)
+            } finally { scenario.onActivity { it.camConfig.camera = real } }
+        }
+    }
 }

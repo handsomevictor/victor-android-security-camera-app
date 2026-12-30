@@ -50,9 +50,10 @@ app/src/ocam/
 │   ├── Busy.kt               界面现在忙不忙：手指在屏幕上、刚按过快门、正在录像时，后台处理先让一让
 │   ├── Notices.kt            系统通知：照片没保护成功
 │   ├── Strict.kt             调试版里盯着主线程：我们的代码在主线程上碰磁盘就崩溃
+│   ├── Stall.kt              试用版里的探针：主线程卡住 32 毫秒以上就记下它在干什么，写进 files/reports/stall.txt（docs/LESSONS.md 第 141 条）
 │   └── ui/
 │       ├── Chrome.kt         拍照界面的样子和手势：读上游的状态来画，改设置就去拨上游面板里的控件
-│       ├── CameraRoot.kt、Motion.kt、ToolRow.kt、Chips.kt、OptionRow.kt、ThumbBadge.kt、Still.kt、PreviewMask.kt、ScanFrame.kt  拍照界面的零件
+│       ├── CameraRoot.kt、Motion.kt、ToolRow.kt、Chips.kt、OptionRow.kt、ThumbBadge.kt、Still.kt、PreviewMask.kt、ScanFrame.kt、Veil.kt  拍照界面的零件（Veil：换模式时盖在画面上的模糊图）
 │       ├── ListPage.kt       列表页的搭法：卡片、行、开关、三选一
 │       ├── SecurityActivity.kt  “安全”页
 │       ├── WelcomeActivity.kt   第一次打开：用户须知、关于你
