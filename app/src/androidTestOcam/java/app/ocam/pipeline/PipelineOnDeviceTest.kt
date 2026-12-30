@@ -312,7 +312,13 @@ class PipelineOnDeviceTest {
             assertTrue(row.error, row.error!!.startsWith("protect:"))
             assertArrayEquals(broken, read(album().getValue(name(0))))
             // 这条路（进了暂存、处理时才发现不行）也要告诉用户一声；另一条路（暂存放不下）在 PagesOnDeviceTest 里查
-            val notice = notices.activeNotifications.firstOrNull { it.id == Notices.UNPROTECTED_ID }?.notification
+            // 通知是交给系统去发的，过一会儿才查得到：电脑忙的时候马上查会查不到。最多等 15 秒
+            var notice: android.app.Notification? = null
+            val until = android.os.SystemClock.uptimeMillis() + 15_000
+            while (notice == null && android.os.SystemClock.uptimeMillis() < until) {
+                notice = notices.activeNotifications.firstOrNull { it.id == Notices.UNPROTECTED_ID }?.notification
+                if (notice == null) android.os.SystemClock.sleep(100)
+            }
             assertEquals("发了一条“1 张没保护成功”的通知", 1, notice?.number)
         } finally { notices.cancel(Notices.UNPROTECTED_ID) }
     }
