@@ -281,8 +281,10 @@ tester 验收过：F3-1、F3-3 通过，另外发现的问题见 `docs/TESTS.md`
 
 **2026-12-30：作者说继续。** 对照图（F22-3）他看了，没有问题。`tester` 验收了第 4 步，结果和怎么办的在 `docs/TESTS.md`“验收（tester，2026-12-30）”：23 条里 22 条过，F9-2 照字面不过（等作者定，见“等作者的”第 12 条）；改了三处（位置的显示、IMEI 校验、不联网的检查挂全），加了量冷启动用的两行日志（`Hooks.timeStart`），Baseline Profile 重新导出了一次。
 
+12-30 22:45：`uv run tools/test.py` 全过，推到了 `28afe345`；试用版编好了（`app/build/outputs/apk/ocam/trial/`）；模拟器关了。**在等作者插手机。**
+
 接着做：
-1. `uv run tools/test.py` 全过，推送。
+1. （做完了）`uv run tools/test.py` 全过，推送。
 2. 请作者插手机（约 30 分钟）：编试用版装上；F25-6 冷启动 10 次（`phone.py stop`、`start`、`log`，看日志里 `start: first frame`、`start: preview` 两行）；F25-4 他自己划、我读掉帧数据；第 2 步欠着的自检；`docs/DEVICE_CHECKLIST.md` 里只有手机能看的几样。没达标先优化。
 3. 模拟器上比冷启动：原样的上游和我们的各 10 次（F25-6 的后一半）。
 4. 第 5 步。
