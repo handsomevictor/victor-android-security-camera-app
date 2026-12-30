@@ -49,7 +49,9 @@ def emu(*args, check=True, timeout=120):
 
 
 def cast(action, *extras):
-    emu("shell", "am", "broadcast", "-a", f"app.ocam.debug.{action}", "-p", PKG, "--receiver-foreground", *extras)
+    # --include-stopped-packages：App 刚被“强行停止”过（装包、别的脚本 force-stop）以后处在“已停止”状态，
+    # 系统不给它送广播，直到有人打开它。不带这一项，整个第一项就是对着一个收不到命令的 App 在测
+    emu("shell", "am", "broadcast", "-a", f"app.ocam.debug.{action}", "-p", PKG, "--receiver-foreground", "--include-stopped-packages", *extras)
 
 
 def expect(ok, what):
@@ -93,8 +95,11 @@ def state(tmp):
 
 def death(step):
     """进程是怎么没的。True：做完第 step 步以后照我们写的自己杀的；不是的话，返回系统日志里说的原因。"""
-    if f"crash-at {step}" in emu("logcat", "-d", "-s", "ocam:I", check=False):
+    ours = emu("logcat", "-d", "-s", "ocam:I", check=False)
+    if f"crash-at {step}" in ours:
         return True
+    if "inject " not in ours:
+        return "照片根本没送进去：调试入口没收到广播，进程没起来过"
     log = emu("logcat", "-d", check=False)
     told =[line.split(": ", 1)[-1][:200] for line in log.splitlines() if PKG in line and any(k in line for k in ("Killing", "ANR in", "has died", "Force stopping", "lowmemorykiller"))]
     return "；".join(told[-3:]) or "系统日志里没说"
