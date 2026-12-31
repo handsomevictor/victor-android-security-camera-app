@@ -885,3 +885,7 @@ CC 的建议：补齐到 4096 的倍数。8 项全开、自定义文字写满，
 | GitHub 上只放过表里登记的上游测试 | `tools/test_tools.py` 的 `ci_baseline`：全在表里算过；我们自己的没过、进程崩溃、同名不同类、没有结果、全过了却被叫来，都不算过 | 见下面整套的结果 |
 
 没测的：以上每一条在手机上的样子（`docs/DEVICE_CHECKLIST.md` 最上面那一节）。
+
+**GitHub 上测哪些系统（2026-12-31 下午改的）：** Android 16 和 17。原来是 14 和 17；作者定了重点是新系统，14 不再专门测。14 上只在 GitHub 出现、没查原因的 3 条：`SignOnDeviceTest.keys_areMadeOnce_withBirthCertificates_andFallBackToSoftware`（只考到 7 种，要 10 种）、`SelfTestOnDeviceTest.leavingWhileRunning_stopsTheRun_andTheReopenedPageStillWorks`（该显示“正在停下…”时显示的是“再跑一次”）、`PagesOnDeviceTest.firstOpen_fromTheLockScreenOrAnotherApp_…`（30 秒超时）。
+
+**推送前的整套（提交 `3a88059b`）：** 上游的文件没动、红线脚本（含 `ci_baseline`）、模拟器上的界面 527 秒，都通过。单元测试第一遍有一条没过，和这次的改动无关：`CertsTest` 的“证书里不写名字”在证书的字节里找像文字的东西，随机的公钥和签名里碰巧连出了 6 个字母（大约每三十次一回）。测试改成先拿掉公钥、签名、序列号、钥匙指纹这几块随机的字节再找。

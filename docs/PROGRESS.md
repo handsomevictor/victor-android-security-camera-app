@@ -208,7 +208,7 @@ tester 验收过：F3-1、F3-3 通过，另外发现的问题见 `docs/TESTS.md`
 6. 录的两段：第一段（改之前）2530 帧，卡顿 1.07%，中位数 5 毫秒，99% 48 毫秒；大的卡顿都是上游每次进夜景时在主线程上读一次变焦范围（0.26 到 0.52 秒，上游的代码，要改得加一行接口，见“等作者的”第 22 条）。第二段（改之后）卡顿 0.37%，99% 11 毫秒。
 7. 有两次我没等他说“开始”就开始录，录到的是空的，他很生气。规矩写进了 `CLAUDE.local.md`：要他配合的事，等他说“开始”。
 
-GitHub 那边：作者同意让 GitHub 的模拟器也看 `tools/emu_baseline.json`（做了，`tools/ci_baseline.py`），同意装 API 34 的系统镜像（还没装，见“等作者的”第 18 条）。
+GitHub 那边：作者同意让 GitHub 的模拟器也看 `tools/emu_baseline.json`（做了，`tools/ci_baseline.py`）。Android 14 的镜像他先同意装，下午又说老系统不是重点，就不装了，GitHub 改测 Android 16 和 17（见“等作者的”第 18 条）。
 
 ## 等作者的
 
@@ -249,7 +249,7 @@ GitHub 那边：作者同意让 GitHub 的模拟器也看 `tools/emu_baseline.js
      ```
 
 17. **（定了，做了）GitHub 上的模拟器也看 `tools/emu_baseline.json`**（12-31 作者：“可以先放过那三条上游测试，如果它不影响正常使用的话，写到相关的文档里，不要忘记”）。做法是 `tools/ci_baseline.py`，说明在 `docs/TESTS.md` 的 F1-1 下面；这几条管的功能要在真机上补测，记在 `docs/DEVICE_CHECKLIST.md`。下面是当时的问题：表里登记的上游测试（存储写满 2 条、录像时离开 1 条）在 GitHub 的模拟器上和本机一样不过，表里又写明“GitHub 上的模拟器不看这张表”，所以 PR 会一直红，合并不了。CC 的建议：让 GitHub 也照这张表放过这几条（别的照样算失败），表本身的规矩不变。要作者同意才改。
-18. **（作者 12-31 同意装，还没装）API 34 上只在 GitHub 出现的 3 条**（见 `docs/TESTS.md` 第三轮）。这个镜像是干什么的：GitHub 上用 Android 14（API 34，我们支持的最低版本）和 Android 17 各跑一遍，有 3 条只在 Android 14 上不过；本机只有 Android 17 的模拟器，看不到它们为什么不过，装一个 Android 14 的才能在本机重现、改好。要查清得在本机装一个 API 34 的系统镜像（约 1.5 GB，放 `.local/`，写进 `tools/toolchain.json`）。要作者同意才装。作者的手机是 Android 17，这 3 条不影响他自己用。
+18. **（定了，不查了）Android 14 上只在 GitHub 出现的 3 条。** 作者 12-31 下午：“安卓 14 可以不成为重点，我的重点肯定是 16、17，尤其是最新的系统。”所以：Android 14 的镜像不装，`tools/emu.py` 不改；GitHub 上的模拟器从 14 + 17 换成 16 + 17；这 3 条（`SignOnDeviceTest` 只考到 7 种钥匙、`SelfTestOnDeviceTest` 离开时没显示“正在停下”、`PagesOnDeviceTest` 第一次打开 30 秒超时）没查原因，记在 `docs/TESTS.md`。App 能装的最低版本还是 Android 14，只是不再专门测；要不要抬到 16 等作者定。下面是当时的记录：**API 34 上只在 GitHub 出现的 3 条**（见 `docs/TESTS.md` 第三轮）。这个镜像是干什么的：GitHub 上用 Android 14（API 34，我们支持的最低版本）和 Android 17 各跑一遍，有 3 条只在 Android 14 上不过；本机只有 Android 17 的模拟器，看不到它们为什么不过，装一个 Android 14 的才能在本机重现、改好。要查清得在本机装一个 API 34 的系统镜像（约 1.5 GB，放 `.local/`，写进 `tools/toolchain.json`）。要作者同意才装。作者的手机是 Android 17，这 3 条不影响他自己用。
 19. **上游的 `BottomTabLayoutRegressionTest.draggingTheStrip_neverMovesItAgainstTheFinger`** 在 GitHub 的两种模拟器上都不过，本机过。还没对照原样的上游在 GitHub 上过不过；要对照得开一个只有上游代码的临时 PR。
 20. **`tools/emu.py up` 要不要多等一步**（`docs/LESSONS.md` 第 152 条）。它是护栏一类的脚本，要作者同意才改。
 21. **下次用手机（约 10 分钟，要他说“开始”）**：装新的试用版；左右换模式、连着快换，不能再卡在模糊上；夜景下拖变焦，看“画面先跟着放大、停住才变清楚”顺不顺眼，缩小时四周留黑能不能接受；刻度盘的长度（85 dp）合不合适。

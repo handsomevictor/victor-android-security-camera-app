@@ -76,7 +76,16 @@ class CertsTest {
         for (c in listOf(certs.root, certs.leaf)) {
             assertEquals(null, c.subjectAlternativeNames)
             assertEquals(null, c.issuerAlternativeNames)
-            val text = String(c.encoded, Charsets.ISO_8859_1)
+            // 公钥、签名、序列号、钥匙的指纹是随机的字节，大约每三十次会碰巧连出六个字母（2026-12-31 推送前的测试里碰上过）。
+            // 那不是写进去的字：先把这几块拿掉，剩下的每次都一样
+            var der = c.encoded
+            for (part in listOf(c.publicKey.encoded, c.signature, c.serialNumber.toByteArray(), c.getExtensionValue("2.5.29.14"), c.getExtensionValue("2.5.29.35"))) {
+                if (part == null || part.size < 8) continue
+                val at = (0..der.size - part.size).firstOrNull { i -> part.indices.all { der[i + it] == part[it] } } ?: continue
+                der = der.copyOfRange(0, at) + der.copyOfRange(at + part.size, der.size)
+            }
+            assertTrue("随机的几块没拿掉：${c.encoded.size - der.size} 字节", c.encoded.size - der.size >= c.publicKey.encoded.size + c.signature.size)
+            val text = String(der, Charsets.ISO_8859_1)
             val words = Regex("[A-Za-z][A-Za-z ]{3,}").findAll(text).map { it.value.trim() }.filter { it.length >= 4 }.toSet()
             assertTrue("证书里多了文字：$words", words.all { w -> Certs.ROOT_NAME.contains(w) || Certs.LEAF_NAME.contains(w) || w == Certs.ORG_NAME || w.length < 6 })
         }
