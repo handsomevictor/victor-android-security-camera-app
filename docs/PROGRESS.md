@@ -224,7 +224,8 @@ tester 验收过：F3-1、F3-3 通过，另外发现的问题见 `docs/TESTS.md`
 16. **PR #1 在 GitHub 上的检查没过：gitleaks 把 3 处不是密钥的东西当成了密钥**（12-31 查出来的；我们自己的 `gate.py` 在同一步里是过的）。它一不过，后面的编译和模拟器几组就都跳过了，所以 GitHub 上的整套还一次没跑过。3 处都不是真的密钥，值也不用换：
    - `app/src/testOcam/java/app/ocam/mark/MarkTest.kt` 第 59 行：一行普通的代码（`Mark128.unpack(key, Mark128.pack(key, …`），因为里面有 `key` 这个词被认错了。
    - `tools/vectors.json` 第 299 行 `fake_test_box_key_sha256`、第 300 行 `fake_test_patch_key_sha256`：假的测试密钥的 SHA-256，就是“公开仓库”那一节规定的写法。
-   - 规矩是扫描工具对假值报警时由作者手动关掉，CC 不改检查脚本。gitleaks 关掉某几处报警的正规做法是在仓库根目录放一个 `.gitleaksignore`，一行一个指纹（提交号:文件:规则:行号）。**要作者说一声“可以加”**，CC 就加这三行，别的不动：
+   - **作者 12-31 说“可以加”，已经加了**：仓库根目录的 `.gitleaksignore`，只有下面三行指纹，每行上面有一句说明；`tools/vectors.json` 的 `photo_keys` 里也加了一句“假的，只用于测试”。检查脚本和工作流没动。gitleaks 不是 CC 加的，是作者给的那一包工具里 `ocam-ci.yml` 自带的一步（`PLAN.md` 7.9 第 3 条说的“推到 GitHub 以后再查一遍”）；它和 GitGuardian 是两样东西，没有可以点“已处理”的页面，只认这个文件。
+   - 规矩是扫描工具对假值报警时由作者手动关掉，CC 不改检查脚本。gitleaks 关掉某几处报警的正规做法是在仓库根目录放一个 `.gitleaksignore`，一行一个指纹（提交号:文件:规则:行号）：
      ```
      f90d096085500045b7886fc2efa2b741d5cae83b:app/src/testOcam/java/app/ocam/mark/MarkTest.kt:generic-api-key:59
      2a9a1cfce8170a5bd47555de3cc416031147d69c:tools/vectors.json:generic-api-key:299

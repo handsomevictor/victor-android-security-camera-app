@@ -295,6 +295,7 @@
   "decodes_to": "fca0945a8cbbbbff376d479e789ef873"
  },
  "photo_keys": {
+  "说明": "假的，只用于测试。下面两个 fake_test_ 开头的值不是密钥，是由假恢复密钥推出来的密钥的 SHA-256；密钥本身在测试里现算，不写在这里。",
   "salt": "101112131415161718191a1b1c1d1e1f",
   "fake_test_box_key_sha256": "5917e254b36f9b3fbd828d38121f8698d7e112b2303e3c85bda824089a592ddf",
   "fake_test_patch_key_sha256": "831a8d37b12832246ad2e913b7d9a9542795c4224006a947481c7d36abff3bdf",
