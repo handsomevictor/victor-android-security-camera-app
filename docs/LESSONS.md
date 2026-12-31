@@ -492,7 +492,7 @@
    `tools/emu.py up` 说“开好了”以后，系统的安装服务可能还要几秒才能用。整套测试第一项就是装 App 时碰上过一次，两项因此没过，重跑就过了。先 `up`，等一分钟再跑整套，就碰不上。`tools/emu.py` 是护栏一类的脚本，没有动它；要不要让它多等一步，等作者定。
 
 153. **GitHub 上的整套第一次真的跑起来以后，又露出来的几样（12-31）。**
-   - 发布版的 lint（`lintOcamRelease`）本机的推送前测试里没有，GitHub 上有：上游有 9 条字符串是数字、符号和码的名字（`00:00`、`16:9`、`%` 这些），我们的中文文件里没列，lint 当成漏翻，发布版编不过。补进了 `values-zh-rCN/ocam_upstream_strings.xml`。以后加语言、更新上游以后，本机先跑一遍 `./gradlew :app:lintOcamRelease :app:assembleOcamRelease`。
+   - 发布版的 lint（`lintOcamRelease`）本机的推送前测试里没有，GitHub 上有：上游有 9 条字符串是数字、符号和码的名字（`00:00`、`16:9`、`%` 这些），我们的中文文件里没列，lint 当成漏翻，发布版编不过。上游没标 `translatable="false"`，上游的文件又不能改，所以在 `app/src/ocam/res/values/ocam_not_words.xml` 里用同名的字符串盖过去，内容一个字不差，只多这个标记；`UpstreamStringsTest` 盯着两边内容一样。（先试过直接补进中文文件，被这条测试拦下了：那几条规定了不翻。）以后加语言、更新上游以后，本机先跑一遍 `./gradlew :app:lintOcamRelease :app:assembleOcamRelease`。
    - Android 17 的 SDK 包名是 `android-37.0`，工作流里写 `37` 找不到包，模拟器 15 秒就失败。要写成带引号的 `"37.0"`。
    - 工作流里的模拟器没写机型，默认是一块 320×480 的小屏，工具排的按钮只有 44 dp 宽，无障碍那条测试不过。改成和本机一样的 `pixel_8`。
    - API 34 的镜像上，“这个 App 一个字节都没发”那条规则（`NoTraffic`）有两条测试多出 40 和 104 字节。App 没有联网权限，自己建不了连接；猜是带谷歌服务的镜像替 App 做事（比如定位）时把流量记在了 App 的账上，还没有证据。规则不过时现在会把包数和收到的字节数一起写出来，等下一轮的结果再定。

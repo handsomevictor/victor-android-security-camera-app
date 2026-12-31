@@ -29,6 +29,10 @@ class UpstreamStringsTest {
         assertEquals("中文里有、上游已经没有的", emptySet<String>(), chinese.keys - upstream.keys)
         assertEquals("写着不用翻、其实翻了的", emptySet<String>(), chinese.keys.intersect(notWords))
         assertEquals("写着不用翻、上游已经没有的", emptySet<String>(), notWords - upstream.keys)
+        // 不用翻的那几条在 ocam_not_words.xml 里标了 translatable="false"（不标的话发布版的 lint 编不过）：正好是这几条，内容和上游一个字不差
+        val marked = strings("app/src/ocam/res/values/ocam_not_words.xml")
+        assertEquals("标了不用翻的，正好是 notWords 这几条", notWords, marked.keys)
+        for ((name, text) in marked) assertEquals("$name 盖过去以后内容变了", upstream.getValue(name), text)
     }
 
     @Test fun theChinese_keepsThePlaceholders_andIsActuallyChinese() {
