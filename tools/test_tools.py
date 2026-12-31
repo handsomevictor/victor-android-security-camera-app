@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = ["hypothesis"]
 # ///
 """红线脚本自己的测试：该拦的都要拦住，平常的命令不能误伤。不碰真的手机，也不碰 5037 端口。

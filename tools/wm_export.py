@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = ["torch", "numpy", "einops", "timm", "omegaconf", "onnx", "onnxscript", "onnxruntime", "onnxconverter-common"]
 # ///
 """第 1 步：把 Pixel Seal 导出成两个 ONNX 文件（写入、读取），再转成半精度，并和 PyTorch 对结果。

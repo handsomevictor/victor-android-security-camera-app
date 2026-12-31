@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # ///
 """跟着上游更新的测试（PLAN.md 的 F23-2）：在临时仓库里造假的“上游新版本”，看 upstream.py 认不认得出来。
 

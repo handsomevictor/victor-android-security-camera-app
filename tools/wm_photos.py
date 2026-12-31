@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = ["pillow"]
 # ///
 """第 1 步用的公开照片，都是手机拍出来的原图。作者自己的照片到了以后放 testdata/phone/，不走这里。

@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = ["hypothesis", "numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow", "cryptography", "c2pa-python"]
 # ///
 """参考代码的随机测试（property test）：不挑例子，让机器随机造几百种输入，规则必须一直成立。

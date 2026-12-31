@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = ["numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow", "cryptography", "onnxruntime"]
 # ///
 """给 Kotlin/C++ 对答案用的样张：参考代码（ocam_ref.py）处理一遍，结果存进 testdata/golden/。

@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # ///
 """upstream.py：跟着 GrapheneOS 相机更新。只用标准库，Python 3.13。
 

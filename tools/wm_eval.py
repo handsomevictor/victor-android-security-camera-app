@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = ["numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow", "cryptography", "onnxruntime"]
 # ///
 """第 1 步：在 Mac 上用真的 Pixel Seal 试隐形水印（F3-1、F3-3）。写入和读取都走 tools/ocam_ref.py，它是标准。

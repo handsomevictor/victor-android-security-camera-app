@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.13"
+# requires-python = "==3.13.*"
 # dependencies = []
 # ///
 """导出 Baseline Profile（PLAN.md 的 F25 第 6 条）：让新装的 App 第一次打开就快。
