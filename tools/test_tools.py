@@ -567,6 +567,30 @@ def emulator_is_ours():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def ci_baseline():                                      # tools/ci_baseline.py：GitHub 上只放过表里登记的上游测试，别的一条都不放
+    import json
+    import ci_baseline as cb
+
+    def xml(*cases):
+        return "<testsuite>%s</testsuite>" % "".join(
+            '<testcase name="%s" classname="%s">%s</testcase>' % (n, c, ('<failure message="x">%s</failure>' % why) if why else "") for n, c, why in cases)
+    known = {"slow(up.A)", "flaky(up.B)"}
+    fine = ("ok", "our.T", "")
+    assert cb.verdict([xml(fine, ("slow", "up.A", "timeout")), xml(("flaky", "up.B", "timeout"))], known)[0], "没过的全在表里：要算过"
+    for what, xmls in (("我们自己的没过", [xml(fine, ("slow", "up.A", "timeout"), ("mine", "our.T", "boom"))]),
+                       ("表里的那条是进程崩溃", [xml(fine, ("slow", "up.A", "Process crashed."))]),
+                       ("同名不同类", [xml(fine, ("slow", "up.Other", "timeout"))]),
+                       ("没有结果文件", []),
+                       ("结果是空的", [xml()]),
+                       ("全过了却被叫来", [xml(fine)])):
+        ok, lines = cb.verdict(xmls, known)
+        assert not ok, "%s：不能算过" % what
+        assert lines, what
+    real = {k["test"] for k in json.loads((ROOT / "tools/emu_baseline.json").read_text(encoding="utf-8"))["known"]}
+    assert all(t.endswith(")") and "(app.grapheneos.camera." in t for t in real), "表里只能是上游的测试，写成 名字(类名)"
+    assert "ci_baseline.py" in (ROOT / ".github/workflows/ocam-ci.yml").read_text(encoding="utf-8"), "GitHub 的模拟器那一步要接上 tools/ci_baseline.py"
+
+
 def models_fetch():                                     # tools/models.py：内容和清单差一个字节都不能留下来
     import json
     import models
@@ -621,7 +645,7 @@ def models_fetch():                                     # tools/models.py：内�
 
 if __name__ == "__main__":
     bad = 0
-    for name, f in (("护栏：该拦的拦，平常的放行", table), ("护栏：换着花样包起来，照样拦得住", still_blocked), ("护栏：平常的命令连在一起，不误伤", still_fine), ("护栏：再乱的命令也不会让它出错", never_crashes),
+    for name, f in (("GitHub 上的模拟器：只放过表里登记的上游测试", ci_baseline), ("护栏：该拦的拦，平常的放行", table), ("护栏：换着花样包起来，照样拦得住", still_blocked), ("护栏：平常的命令连在一起，不误伤", still_fine), ("护栏：再乱的命令也不会让它出错", never_crashes),
                     ("提交：凭证、邮箱、不该公开的文件", commits), ("推送：没测过不给推，历史里的也查", pushes), ("手机：没许可一条命令都不发，只动试用版", on_phone), ("模拟器：认不出是自己那台就一句话都不发，不碰别人的进程", emulator_is_ours), ("模型：和清单差一点就不留下，文件名跑不出去", models_fetch)):
         t = time.time()
         try:

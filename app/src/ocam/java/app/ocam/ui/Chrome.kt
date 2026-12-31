@@ -47,6 +47,14 @@ private val zoomWorker = java.util.concurrent.Executors.newSingleThreadExecutor 
 private const val ZOOM_EVERY = 33L
 /** 设一次变焦超过这么多毫秒，就算“慢相机”。 */
 private const val ZOOM_SLOW = 60L
+/** 设一次变焦要几百毫秒的模式里，手指停住这么久才真的去设（见 Chrome.askZoom）。 */
+private const val SWITCH_LOOK = 200L                                    // 隔这么久看一眼
+private const val SWITCH_STUCK = 600L                                   // 标签滑到位最多 300 毫秒，过了这么久还没对上就是丢了
+private const val PREVIEW_MIN = 0.5f                                    // 边滚边看时画面最多缩到、放到这么多
+private const val PREVIEW_MAX = 12f
+private const val ZOOM_SETTLE = 200L
+/** 倍数的对数变了不到这么多，算没动（约 2%）。 */
+private const val ZOOM_STILL = 0.02f
 /** 手指离开刻度盘以后，它再留这么多毫秒才收起。 */
 private const val DIAL_STAYS = 1500L
 
@@ -84,7 +92,67 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private val open = Spring(0f) { applyOpen(it) }
     /** 变焦走的是倍数的对数：从 1 到 3 和从 3 到 9 看起来一样快。 */
     /** unit 是“差多少就算到了”：0.004 约等于倍数差 0.4%，眼睛看不出来。以前是 0.0005，弹簧的尾巴要拖好几秒，这几秒里一直在给相机发几乎一样的倍数。 */
-    private val zoomTo = Spring(0f, unit = 0.004f) { dial.at = it; setZoom(exp(inRange(it))) }
+    private val zoomTo = Spring(0f, unit = 0.004f) { dial.at = it; askZoom(exp(inRange(it))) }
+    /**
+     * 夜景这类厂商扩展的模式里，给相机设一次变焦要 0.3 到 0.5 秒（作者的手机上量的）。拖的时候每个值都去设，画面就是一顿一顿地跳。
+     * 所以这些模式里拖动只动刻度和数字，手指停住 [ZOOM_SETTLE] 毫秒才真的设一次（作者 2026-12-31 在手机上试完提的）。
+     */
+    private val zoomLazy: Boolean get() = zoomSlow || lazyZoomForTest || cfg.currentMode.extensionMode != androidx.camera.extensions.ExtensionMode.NONE
+    /** 只给测试用：模拟器上没有厂商扩展的模式，打开它就照慢的那一路走。 */
+    @androidx.annotation.VisibleForTesting internal var lazyZoomForTest = false
+    /** 刚要的倍数：相机报回来的追上之前，刻度盘照它画，不跳回旧的（和 exposureAsked 一样）。 */
+    private var zoomAsked: Float? = null
+    private val zoomSettle = Runnable { zoomRest = null; zoomAsked?.let { setZoom(it) } }
+    /** 从哪个倍数开始算“停住”的。手指按着总会抖一点：只要还在它上下 2% 以内，就不重新计时。 */
+    private var zoomRest: Float? = null
+    private fun askZoom(ratio: Float) {
+        if (!zoomLazy) { setZoom(ratio); return }
+        zoomAsked = ratio
+        zoomWish = ratio
+        if (zoomSeen == null) zoomSeen = zoomNow?.zoomRatio
+        scalePreview()
+        val rest = zoomRest
+        if (rest != null && abs(ln(ratio) - ln(rest)) < ZOOM_STILL) return
+        zoomRest = ratio
+        root.removeCallbacks(zoomSettle)
+        root.postDelayed(zoomSettle, ZOOM_SETTLE)
+    }
+    /**
+     * 慢的模式里边滚边看：相机要停下来才真的变，这之前先把屏幕上的画面按“想要的倍数 ÷ 画面上现在的倍数”放大缩小
+     *（作者 2026-12-31：“滚轮的话就是要边滚边看结果嘛”）。放大的那部分是把现有的画面拉大，会糊一点；
+     * 相机设好了（[zoomLanded]），画面本身就是那个倍数了，比例回到 1。缩小时四周没有东西可看，留黑。
+     */
+    private var zoomWish: Float? = null
+    /** 画面上现在是哪个倍数：后台那一趟设完了才算数。相机报回来的那个值（[zoomNow]）在画面真的变之前就到了，不能用。 */
+    private var zoomSeen: Float? = null
+
+    private fun scalePreview() {
+        val v = a.previewView
+        val wish = zoomWish
+        val seen = zoomSeen
+        val k = if (wish == null || seen == null || seen <= 0f) 1f else (wish / seen).coerceIn(PREVIEW_MIN, PREVIEW_MAX)
+        if (abs(k - 1f) < 0.004f) {
+            if (v.scaleX != 1f || v.clipBounds != null) { v.scaleX = 1f; v.scaleY = 1f; v.clipBounds = null }
+            return
+        }
+        v.scaleX = k; v.scaleY = k
+        // 放大了不能盖到上下的黑边上去：裁回原来那个框。裁的框跟着视图一起放大，所以要先除回去
+        v.clipBounds = if (k <= 1f) null else android.graphics.Rect(
+            (v.width / 2f - v.width / (2f * k)).toInt(), (v.height / 2f - v.height / (2f * k)).toInt(),
+            Math.ceil((v.width / 2f + v.width / (2f * k)).toDouble()).toInt(), Math.ceil((v.height / 2f + v.height / (2f * k)).toDouble()).toInt())
+    }
+
+    /** 后台那一趟把倍数设进相机了。 */
+    private fun zoomLanded(control: androidx.camera.core.CameraControl, ratio: Float) {
+        if (cfg.camera?.cameraControl !== control) return
+        if (zoomWish == null) return
+        zoomSeen = ratio
+        zoomWish?.let { if (abs(ln(it) - ln(ratio)) < 0.01f) { zoomWish = null; zoomSeen = null } }
+        scalePreview()
+    }
+
+    internal val previewScale: Float get() = a.previewView.scaleX
+
     /** 变焦的刻度盘展开了多少：0 是几个档位，1 是整条尺子。 */
     private val dialOpen = Spring(0f) { applyZoomRow() }
     private var toolsOpen = 0f
@@ -128,11 +196,17 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     init {
         root.drag = this
         dial.onStep = { step -> onZoom((zoomSegment + step).coerceIn(0, (stops.size - 1).coerceAtLeast(0))) }
-        root.onTouchEnd = { refresh(); pace() }
+        root.onTouchEnd = { refresh(); pace(); watchSwitch() }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         a.previewView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         root.viewTreeObserver.addOnPreDrawListener { if (!dragging && !open.running) refresh(); pace(); true }
         a.previewView.previewStreamState.observe(a) { refresh() }
+        (a.mainOverlay as? Veil)?.onCover = { again = false; watchSwitch() }
+        a.tabLayout.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab?) = watchSwitch()
+            override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab?) = watchSwitch()
+            override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab?) {}
+        })
 
         // 两处上游在代码里上的颜色，换不了资源，只能在这里盖掉：
         // 录像时右上角的静音按钮，上游给它一个大红的底（静音了是灰的）；设计图里它只是一个白色的话筒，静没静音看图标上有没有那一道斜线
@@ -295,6 +369,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
             try { c.setZoomRatio(r) } catch (e: RuntimeException) { /* 相机正好关了：这一下不算 */ }
             val took = android.os.SystemClock.uptimeMillis() - t
             app.ocam.Stall.note("zoom set %.2f took %d".format(r, took))
+            root.post { zoomLanded(c, r) }
             if (took > ZOOM_SLOW) zoomSlow = true
             // 相机一秒出 30 帧，发得比这更密没有用，只会让画面一顿一顿。中间来的新倍数只留最后一个
             if (took < ZOOM_EVERY) try { Thread.sleep(ZOOM_EVERY - took) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
@@ -308,7 +383,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         val cam = cfg.camera
         if (cam !== camera) {                                            // 换了镜头或模式：相机是新的，变焦要重新盯
             zoomLive?.removeObserver(zoomWatch)
-            zoomLive = null; zoomSlow = false; exposureAsked = null                             // zoomNow 先留着旧的：新相机的值几百毫秒后才到，这中间变焦的几档不该缩成一档
+            zoomLive = null; zoomSlow = false; exposureAsked = null; zoomAsked = null; zoomRest = null; zoomWish = null; zoomSeen = null; scalePreview(); root.removeCallbacks(zoomSettle)                             // zoomNow 先留着旧的：新相机的值几百毫秒后才到，这中间变焦的几档不该缩成一档
             camera = cam
             app.ocam.Stall.note("camera ${if (cam == null) "gone" else "new"} mode ${cfg.currentMode}")
             if (cam != null) zoomWorker.execute {
@@ -338,6 +413,46 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     /** 给测试看的：工具排开了多少（0 到 1，拉过头时略出界），是不是还在动。 */
     val shown: Float get() = open.value
     val opening: Boolean get() = open.target > 0.5f
+    // ---------- 换模式换到一半没人管了：自己接上 ----------
+    // 上游换模式分两步：标签先滑过去、模糊盖上，滑到位了再换相机；画面出来了再把模糊收掉。
+    // 2026-12-31 真机上碰到过：标签到了 Night，相机还在 Photo，模糊一直盖着，再怎么滑都不动。哪一步丢的没查死，
+    // 所以不赌原因，只认结果：手指离开以后，“标签和相机对不上”或者“画面早出来了模糊还盖着”持续 [SWITCH_STUCK] 毫秒，
+    // 就替用户再确认一次标签上的那个模式（上游的 finalizeMode：没换的会换，换好了的会把模糊收掉）。
+    private var amissSince = 0L
+    private var again = false                                           // 这一回已经替用户确认过一次了
+    private val switchCheck = Runnable { checkSwitch() }
+
+    private fun tabMode(): CameraMode? = a.tabLayout.selectedTab?.tag as? CameraMode
+
+    private fun watchSwitch() {
+        root.removeCallbacks(switchCheck)
+        root.postDelayed(switchCheck, SWITCH_LOOK)
+    }
+
+    private fun checkSwitch() {
+        val veil = a.mainOverlay as? Veil
+        val mode = tabMode()
+        val behind = mode != null && mode != cfg.currentMode
+        val covering = veil?.covering == true
+        if (!behind && !covering) { amissSince = 0L; again = false; return }   // 都对上了：不用再盯
+        root.postDelayed(switchCheck, SWITCH_LOOK)
+        val live = cfg.camera != null && a.previewView.previewStreamState.value == androidx.camera.view.PreviewView.StreamState.STREAMING
+        val busy = root.touching || a.videoCapturer.isRecording || a.cdTimer.isRunning || !a.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        if (busy || !(behind || (covering && live))) { amissSince = 0L; return }   // 手指还在、正在换、相机还没出画面：都是正常的
+        val now = android.os.SystemClock.uptimeMillis()
+        if (amissSince == 0L) { amissSince = now; return }
+        if (now - amissSince < SWITCH_STUCK) return
+        amissSince = 0L
+        if (!behind && again) {                                         // 确认过一次了还盖着：上游已经当它收了，我们自己收
+            app.ocam.Stall.note("switch: veil dropped")
+            veil?.drop()
+            return
+        }
+        again = true
+        app.ocam.Stall.note("switch: again, tab $mode camera ${cfg.currentMode}")
+        a.finalizeMode(a.tabLayout.selectedTab)
+    }
+
     val moving: Boolean get() = dragging || open.running || zoomTo.running || dialOpen.running
     /** 变焦的刻度盘展开了多少（测试看这个）。 */
     val dialShown: Float get() = dialOpen.value
@@ -447,7 +562,8 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         }
         stops = next
         dial.range(s.zoomLo, s.zoomHi)
-        if (!dialHeld && !zoomTo.running) dial.at = ln(s.zoom)          // 别处改了倍数（换模式、换镜头）：刻度盘跟上
+        zoomAsked?.let { if (abs(ln(it) - ln(s.zoom)) < 0.01f) zoomAsked = null }       // 相机追上了
+        if (!dialHeld && !zoomTo.running && zoomAsked == null) dial.at = ln(s.zoom)          // 别处改了倍数（换模式、换镜头）：刻度盘跟上
         val at = next.indexOfLast { s.zoom >= it - 0.005f }.coerceAtLeast(0)
         fun number(v: Float): String {
             val r = (v * 10).roundToInt() / 10f

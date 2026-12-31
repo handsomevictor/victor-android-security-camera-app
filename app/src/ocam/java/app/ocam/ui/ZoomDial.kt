@@ -43,7 +43,7 @@ class ZoomDial @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     private val d = resources.displayMetrics.density
     /** 倍数的对数每变 1，尺子走这么多像素。1 倍到 10 倍大约是一屏宽。 */
-    val pxPerLn = 150f * d
+    val pxPerLn = 85f * d              // 从 1× 拖到 10× 是 196 dp，一下就到。原来是 150，作者在手机上要拖两三下（2026-12-31）
 
     /** 展开了多少：0 是几个档位（这里什么都不画），1 是整条尺子。 */
     var open = 0f

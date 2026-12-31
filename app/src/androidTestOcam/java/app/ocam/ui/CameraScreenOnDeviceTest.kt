@@ -652,6 +652,98 @@ class CameraScreenOnDeviceTest {
         }
     }
 
+    /**
+     * 连着快点模式（2026-12-31 作者在手机上碰到的）：模糊盖上去了，标签也滑到了新的模式上，相机却没有真的换过去，画面一直是糊的。
+     * 不管点得多快、点在什么时候，最后都要停在标签上的那个模式，画面出来，模糊退掉。
+     */
+    @Test fun tappingModesQuickly_alwaysEndsOnTheModeTheStripShows_withTheBlurGone() {
+        launch().use { scenario ->
+            mode(scenario, CameraMode.CAMERA)
+            for (round in 0 until 3) {
+                for ((n, pause) in longArrayOf(0, 40, 120, 250, 400, 600, 30, 180, 320, 500, 80, 220).withIndex()) {
+                    scenario.onActivity { a ->
+                        val tabs = a.tabLayout
+                        tabs.getTabAt((tabs.selectedTabPosition + 1 + n % 2) % tabs.tabCount)!!.view.performClick()      // 换着跳一格、两格
+                    }
+                    Thread.sleep(pause)
+                }
+                waitUntil(scenario, "第 ${round + 1} 轮：停在标签上的那个模式，画面出来，模糊退掉", 20_000) { a ->
+                    a.tabLayout.selectedTab?.tag == a.camConfig.currentMode && a.camConfig.camera != null &&
+                        a.previewView.previewStreamState.value == PreviewView.StreamState.STREAMING && !a.findViewById<View>(R.id.main_overlay).isShown
+                }
+            }
+        }
+    }
+
+    /**
+     * 同一个模式名连点两下（第二下落在标签还在滑的时候）：上游在手指按下时把“滑到位再换相机”那一步收了起来，
+     * 抬手时点的还是已经选中的那个标签，没有人把那一步放回去，相机就不换了，模糊一直盖着（2026-12-31 作者在手机上碰到的“完全卡死”）。
+     * 用真的触摸事件，从整个窗口发进去。
+     */
+    @Test fun tappingTheSameModeTwiceWhileTheStripGlides_stillSwitches_andTheBlurGoes() {
+        launch().use { scenario ->
+            mode(scenario, CameraMode.CAMERA)
+            fun tap(a: MainActivity, position: Int) {
+                val tabs = a.tabLayout
+                val v = tabs.getTabAt(position)!!.view
+                val at = IntArray(2).also { v.getLocationInWindow(it) }
+                val x = at[0] + v.width / 2f
+                val y = at[1] + v.height / 2f
+                val t = SystemClock.uptimeMillis()
+                for ((action, dt) in listOf(MotionEvent.ACTION_DOWN to 0L, MotionEvent.ACTION_UP to 30L)) {
+                    val e = MotionEvent.obtain(t, t + dt, action, x, y, 0)
+                    a.window.decorView.dispatchTouchEvent(e)
+                    e.recycle()
+                }
+            }
+            for (gap in longArrayOf(40, 90, 150, 15)) {
+                var target = -1
+                scenario.onActivity { a -> target = (a.tabLayout.selectedTabPosition + 1) % a.tabLayout.tabCount; tap(a, target) }
+                Thread.sleep(gap)
+                scenario.onActivity { a -> tap(a, target) }                    // 同一个，再点一下
+                waitUntil(scenario, "隔 $gap 毫秒连点两下：换到了标签上的那个模式，画面出来，模糊退掉", 20_000) { a ->
+                    a.tabLayout.selectedTabPosition == target && a.tabLayout.selectedTab?.tag == a.camConfig.currentMode && a.camConfig.camera != null &&
+                        a.previewView.previewStreamState.value == PreviewView.StreamState.STREAMING && !a.findViewById<View>(R.id.main_overlay).isShown
+                }
+            }
+        }
+    }
+
+    /**
+     * 换模式换到一半没人管了（2026-12-31 作者在手机上碰到的“完全卡死”）：标签到了新的模式，相机没跟过去，模糊一直盖着。
+     * 这里把这个状态直接造出来：上游的第一步（盖模糊、滑标签）照做，“滑到位再换相机”那一步不给。
+     * 不用再碰屏幕，它自己要换过去，画面出来，模糊退掉，上游那边的记号也要是收掉了的。
+     * 第二种：相机没动，模糊却盖在出着画面的预览上，也要自己收掉。
+     */
+    @Test fun aSwitchLeftHalfDone_finishesByItself_andTheBlurGoes() {
+        launch().use { scenario ->
+            mode(scenario, CameraMode.CAMERA)
+            val raise = MainActivity::class.java.getDeclaredMethod("showPreviewTransition").apply { isAccessible = true }
+            val raised = MainActivity::class.java.getDeclaredField("transitionShown").apply { isAccessible = true }
+            fun settled(a: MainActivity) = a.tabLayout.selectedTab?.tag == a.camConfig.currentMode && a.camConfig.camera != null &&
+                a.previewView.previewStreamState.value == PreviewView.StreamState.STREAMING && !a.findViewById<View>(R.id.main_overlay).isShown && !raised.getBoolean(a)
+            for (round in 0 until 2) {
+                var target: CameraMode? = null
+                scenario.onActivity { a ->
+                    a.updateLastFrame()
+                    val tabs = a.tabLayout
+                    val tab = tabs.getTabAt((tabs.selectedTabPosition + 1) % tabs.tabCount)!!
+                    target = tab.tag as CameraMode
+                    raise.invoke(a)
+                    tabs.goToTab(tab)
+                    assertTrue("模糊没盖上，这条测试没测到东西", a.findViewById<View>(R.id.main_overlay).isShown)
+                }
+                waitUntil(scenario, "第 ${round + 1} 次：自己换到 $target，画面出来，模糊退掉", 20_000) { a -> a.camConfig.currentMode == target && settled(a) }
+            }
+            scenario.onActivity { a ->
+                a.updateLastFrame()
+                raise.invoke(a)
+                assertTrue("模糊没盖上，这条测试没测到东西", a.findViewById<View>(R.id.main_overlay).isShown)
+            }
+            waitUntil(scenario, "相机没动、模糊盖着：自己收掉", 10_000) { a -> settled(a) }
+        }
+    }
+
     @Test fun whileAnythingAnimates_theRootViewIsNeverMeasured() {
         launch().use { scenario ->
             mode(scenario, CameraMode.CAMERA)
@@ -864,7 +956,7 @@ class CameraScreenOnDeviceTest {
             }
             val steps = ArrayList<(MainActivity) -> Float?>()
             steps.add { a -> val c = zoomRowCenter(a); x = c.first; y = c.second; send(a, MotionEvent.ACTION_DOWN) }
-            repeat(20) { steps.add { a -> x -= 5f * d; send(a, MotionEvent.ACTION_MOVE) } }      // 往左 100 dp：大的倍数过来
+            repeat(20) { steps.add { a -> x -= 2.5f * d; send(a, MotionEvent.ACTION_MOVE) } }    // 往左 50 dp：大的倍数过来（每 85 dp 是 e 倍，50 dp 是 1.8 倍）
             repeat(8) { steps.add { a -> send(a, MotionEvent.ACTION_MOVE) } }                    // 停住，不甩
             steps.add { a -> send(a, MotionEvent.ACTION_UP) }
             val frames = play(scenario, steps)
@@ -887,6 +979,46 @@ class CameraScreenOnDeviceTest {
     }
 
     /** 画面上两根手指张开：归我们管（不在主线程上碰相机），倍数变大，刻度盘跟着出来。 */
+    /**
+     * 夜景这类慢的模式（给相机设一次变焦要零点几秒，作者的手机上量的）：拖的时候相机先不动，屏幕上的画面先跟着放大，边滚边看；
+     * 手指停住以后相机才真的变，画面的比例回到 1。模拟器上没有这种模式，用测试开关走这一路。
+     */
+    @Test fun inASlowZoomMode_thePreviewScalesWithTheFinger_andTheCameraFollowsOnceItRests() {
+        launch().use { scenario ->
+            ready(scenario)
+            var chips = 0
+            scenario.onActivity { chips = it.findViewById<Chips>(R.id.ocam_zoom).childCount; Chrome.of(it)!!.lazyZoomForTest = true }
+            org.junit.Assume.assumeTrue("这台相机只有一档变焦，没有可拖的", chips >= 2)
+            val camera = ArrayList<Float>()                               // 每一帧相机的倍数
+            val scale = ArrayList<Float>()                                // 每一帧屏幕上画面放大了多少
+            var down = 0L; var n = 0; var x = 0f; var y = 0f
+            fun send(a: MainActivity, action: Int): Float {
+                if (action == MotionEvent.ACTION_DOWN) { down = SystemClock.uptimeMillis(); n = 0 } else n++
+                val e = MotionEvent.obtain(down, down + (n * STEP_MS).toLong(), action, x, y, 0)
+                a.findViewById<View>(R.id.root).dispatchTouchEvent(e); e.recycle()
+                camera.add(zoomNow(a)); scale.add(Chrome.of(a)!!.previewScale)
+                return y
+            }
+            val steps = ArrayList<(MainActivity) -> Float?>()
+            steps.add { a -> val c = zoomRowCenter(a); x = c.first; y = c.second; send(a, MotionEvent.ACTION_DOWN) }
+            repeat(20) { steps.add { a -> x -= 2.5f * d; send(a, MotionEvent.ACTION_MOVE) } }    // 往左 50 dp：1.8 倍
+            play(scenario, steps)
+            assertTrue("拖的时候相机没动：$camera", camera.all { it < 1.05f })
+            assertTrue("画面跟着手指放大，到了 1.6 到 2.1 倍：$scale", scale.last() in 1.6f..2.1f)
+            assertTrue("是一点一点放大的，不是跳过去的：$scale", scale.zipWithNext().all { (p, q) -> q >= p - 0.001f && q - p < 0.15f })
+            scenario.onActivity { a ->
+                val v = a.previewView
+                val clip = v.clipBounds
+                assertTrue("放大的画面裁回原来的框：$clip", clip != null && Math.abs(clip.width() * v.scaleX - v.width) < 3f && Math.abs(clip.height() * v.scaleY - v.height) < 3f)
+            }
+            waitUntil(scenario, "手指停住：相机真的变到 1.6 到 2.1 倍，画面的比例回到 1", 10_000) { zoomNow(it) in 1.6f..2.1f && Chrome.of(it)!!.previewScale == 1f && it.previewView.clipBounds == null }
+            scenario.onActivity { a -> send(a, MotionEvent.ACTION_UP) }
+            scenario.onActivity { it.findViewById<Chips>(R.id.ocam_zoom).getChildAt(0).performClick() }
+            waitUntil(scenario, "点第一档回到最小的那一档，画面的比例还是 1", 10_000) { zoomNow(it) < 1.05f && !Chrome.of(it)!!.moving && Chrome.of(it)!!.previewScale == 1f }
+            scenario.onActivity { Chrome.of(it)!!.lazyZoomForTest = false }
+        }
+    }
+
     @Test fun pinchingOnThePreview_zooms_andShowsTheDial() {
         launch().use { scenario ->
             ready(scenario)
