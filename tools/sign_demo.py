@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois", "jpeglib", "pillow"]
+# dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow"]
 # ///
 # sign_demo.py：签名、时间说明、可选的联网时间戳、验证。用法：python sign_demo.py photo.jpg [video.mp4]
 import base64, datetime, json, os, re, shutil, struct, sys, tempfile

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois", "jpeglib", "pillow"]
+# dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow"]
 # ///
 """后台处理经不经得起被杀（PLAN.md 的 F2-2、F2-3）。在模拟器上的调试版里真的把进程杀掉，再看相册。
 
