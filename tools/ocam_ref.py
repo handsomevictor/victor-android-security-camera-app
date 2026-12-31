@@ -1,6 +1,6 @@
 # /// script
 # requires-python = "==3.13.*"
-# dependencies = ["numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow", "cryptography", "onnxruntime"]
+# dependencies = ["numpy==2.5.5", "scipy==1.18.1", "opencv-python-headless==5.1.0.95", "galois==0.5.1", "numba==0.68.1", "llvmlite==0.50.0", "jpeglib==1.0.2", "pillow==13.0.0", "cryptography==51.0.1", "onnxruntime==1.32.0"]
 # ///
 # ocam_ref.py：文件格式的唯一标准。手机端的 Kotlin/C++ 必须和它对得上。
 import base64, hashlib, hmac, io, json, lzma, os, struct, sys

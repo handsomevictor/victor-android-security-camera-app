@@ -194,7 +194,7 @@ tester 验收过：F3-1、F3-3 通过，另外发现的问题见 `docs/TESTS.md`
 
 **测试（2026-12-27）：** 电脑上的单元测试见 `docs/TESTS.md`（提交时补）。模拟器上：`app.ocam.pipeline` 7 条、`app.ocam.net` 7 条、`tools/kill_test.py` 的 8 个强杀位置和“拍完切走、锁屏”都通过过，是在另一个项目的模拟器上跑的；作者定了算数，见下面第 0 条。
 
-**12-31 上午，让 GitHub 上的整套跑起来：** 作者同意加 `.gitleaksignore`（见“等作者的”第 16 条）。之后 GitHub 上又露出两处，都修了：工具的测试在没有 `.local/` 的全新克隆里建不了临时文件夹；9 个工具脚本的 `galois` 没写版本、15 个脚本的 Python 没定版本（现在是 3.13，和本机一样）。`tools/ocam_ref.py` 和 `tools/sign_demo.py` 只改了头上这两行，格式和流程没动。
+**12-31 上午，让 GitHub 上的整套跑起来：** 作者同意加 `.gitleaksignore`（见“等作者的”第 16 条）。之后 GitHub 上又露出两处，都修了：工具的测试在没有 `.local/` 的全新克隆里建不了临时文件夹；工具脚本的依赖没写版本、Python 没定版本（现在 Python 定在 3.13，依赖写成本机在用的确切版本）。`tools/ocam_ref.py` 和 `tools/sign_demo.py` 只改了头上这两行，格式和流程没动。
 推送前的强杀测试碰上一次真的问题：照片刚进相册就断电，开机后系统相册里那条登记退回成 pending，App 不知道。加了 `MediaAlbum.mend`，进程启动时补上，见 `docs/LESSONS.md` 第 150 条。
 另外记一条等作者定的：`tools/emu.py up` 说开好了以后马上装 App 偶尔会碰上“还在开机”（`docs/LESSONS.md` 第 152 条），要不要让它多等一步。
 

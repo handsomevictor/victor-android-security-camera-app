@@ -1,6 +1,6 @@
 # /// script
 # requires-python = "==3.13.*"
-# dependencies = ["hypothesis", "numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow", "cryptography", "c2pa-python"]
+# dependencies = ["hypothesis==6.179.0", "numpy==2.5.5", "scipy==1.18.1", "opencv-python-headless==5.1.0.95", "galois==0.5.1", "numba==0.68.1", "llvmlite==0.50.0", "jpeglib==1.0.2", "pillow==13.0.0", "cryptography==51.0.1", "c2pa-python==0.39.2"]
 # ///
 """验证网页和参考代码对不对得上。
 

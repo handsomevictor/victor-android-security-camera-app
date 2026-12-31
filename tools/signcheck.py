@@ -1,6 +1,6 @@
 # /// script
 # requires-python = "==3.13.*"
-# dependencies = ["c2pa-python", "cryptography", "numpy", "scipy", "opencv-python-headless", "galois>=0.5", "jpeglib", "pillow"]
+# dependencies = ["c2pa-python==0.39.2", "cryptography==51.0.1", "numpy==2.5.5", "scipy==1.18.1", "opencv-python-headless==5.1.0.95", "galois==0.5.1", "numba==0.68.1", "llvmlite==0.50.0", "jpeglib==1.0.2", "pillow==13.0.0"]
 # ///
 """手机端签的照片，拿到电脑上用参考代码和 c2patool 验（PLAN.md 的 F6-1 到 F6-5、F7-1、F7-2、F8-2）。
 
