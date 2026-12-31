@@ -41,7 +41,7 @@ app/src/ocam/
 │   │   ├── Pipeline.kt       一张照片走的几步：暂存、保护加签名、进相册、记索引、清掉暂存；每一步都能在被杀以后接着做
 │   │   ├── PhotoMaker.kt     照设置把一张 JPEG 做成成品；做不成时按 PLAN.md F2 的表退一步
 │   │   ├── Fields.kt         写进锁盒的那几项信息从哪里来
-│   │   ├── MediaAlbum.kt     把成品放进系统相册
+│   │   ├── MediaAlbum.kt     把成品放进系统相册；断电以后把没落盘的“取消 pending”补上
 │   │   ├── SealService.kt    处理时的前台服务（很短的那一种）
 │   │   └── Engine.kt         把上面这些和真的钥匙、相册、索引接起来；一条后台线程，一次一张
 │   ├── library/SqlIndex.kt   索引：每张照片一行（名字、哈希、编号、保护成什么样）

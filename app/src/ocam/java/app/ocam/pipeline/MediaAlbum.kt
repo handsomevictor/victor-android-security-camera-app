@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import app.grapheneos.camera.CamConfig
@@ -37,6 +38,36 @@ class MediaAlbum(context: Context) : Album {
         try {
             if (u.authority == MediaStore.AUTHORITY) resolver.delete(u, null, null) else DocumentsContract.deleteDocument(resolver, u)
         } catch (e: Exception) { /* 本来就不在了，或者没权限：不管 */ }
+    }
+
+    /**
+     * 断电以后补一步，进程启动时叫一次。我们是先把照片写进相册、取消 pending，再记索引、删暂存；可是“取消 pending”记在系统相册自己的库里，
+     * 它什么时候落盘我们管不了。照片刚进相册就断电，开机后会看到：索引里这张已经做完，系统那边却退回成 pending。
+     * pending 的别的 App 都看不到，放一周系统还会删掉。所以对索引里已经做完的照片：
+     * 内容还在而且对得上的，把 pending 取消掉；文件已经不在那个位置的（改名落了盘、登记没落盘，系统开机时把文件重新登记了一遍），把这条空的登记删掉。
+     * 别的情况一律不动。[done] 按文件名查索引，返回 (地址, SHA-256)，索引里没有就返回 null。返回补了几条。
+     */
+    fun mend(done: (String) -> Pair<String, String>?): Int {
+        if (Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) return 0      // 存储还没挂上时读不到文件，不能当成“文件不在了”
+        val collection = CamConfig.imageCollectionUri
+        val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_ONLY) }
+        val left = ArrayList<Pair<Uri, String>>()
+        try {
+            resolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), args, null)?.use { c ->
+                while (c.moveToNext()) if (c.getString(2).orEmpty().trimEnd('/') == DEFAULT_MEDIA_STORE_CAPTURE_PATH) left += Uri.withAppendedPath(collection, c.getLong(0).toString()) to c.getString(1).orEmpty()
+            }
+        } catch (e: RuntimeException) { return 0 }
+        var mended = 0
+        for ((uri, shown) in left) {
+            val (at, sha256) = done(shown.replace(PENDING_PREFIX, "")) ?: continue
+            if (at != uri.toString()) continue
+            try {
+                val same = try { (resolver.openInputStream(uri) ?: continue).use { hash(it) == sha256 } } catch (e: java.io.FileNotFoundException) { null }
+                if (same == true) { if (resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1) mended++ }
+                else if (same == null) { resolver.delete(uri, null, null); mended++ }
+            } catch (e: IOException) { /* 读不了：不动，下次再看 */ } catch (e: RuntimeException) { /* 相册自己出错：同上 */ }
+        }
+        return mended
     }
 
     private fun toMediaStore(name: String, file: File, sha256: String): Uri {
@@ -117,5 +148,8 @@ class MediaAlbum(context: Context) : Album {
         return md.digest().hex()
     }
 
-    companion object { const val MIME = "image/jpeg" }
+    companion object {
+        const val MIME = "image/jpeg"
+        private val PENDING_PREFIX = Regex("^\\.pending-\\d+-")      // pending 的文件在盘上叫 .pending-时间-名字，有的系统版本列里也是这个名字
+    }
 }

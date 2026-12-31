@@ -837,6 +837,8 @@ CC 的建议：补齐到 4096 的倍数。8 项全开、自定义文字写满，
 | 上游的文件 | `upstream.py hooks` | 接口 3 个，上游的文件除了接口行一行没动 |
 | 推送前的整套 | `uv run tools/test.py`，在 `88dbf341` 上 | 全部通过，1887 秒（被杀那一组 773 秒；处理和保存加界面 1103 秒） |
 | GitHub 上 PR #1 的检查 | 推送以后自动跑 | **没过**：第一项里的 gitleaks 报 3 处，都是认错的（一行普通代码、两个假测试密钥的 SHA-256），后面几项因此跳过。等作者定，见 `docs/PROGRESS.md`“等作者的”第 16 条 |
+| GitHub 上 PR #1 的检查，第二轮（12-31 上午） | 作者同意以后加了 `.gitleaksignore` | gitleaks 那一步过了。接着露出两处只在全新克隆里才有的问题（没有 `.local/`；依赖没写版本、Python 3.14），都修了，见 `docs/LESSONS.md` 第 151 条；修完在全新的克隆里跑 `test_tools.py` 和 `test_ref.py`，都过 |
+| 照片刚进相册就断电（F2-3） | 推送前的整套里 `kill_test.py reboot-late` 没过一次：索引里做完了，系统相册里退回成 pending | 加了开机后补这一步（`MediaAlbum.mend`，`docs/LESSONS.md` 第 150 条）。新的 `MediaAlbumOnDeviceTest` 1 条通过（做完的那张转正、内容不变；索引里没有的、地址对不上的、内容对不上的都不动；再叫一次什么都不做）。`reboot-late` 连跑 3 遍全过，其中 2 遍正好碰上原来出错的那种情况 |
 
 没做的：别的开源相机换模式时怎么过渡，没有去查。
 

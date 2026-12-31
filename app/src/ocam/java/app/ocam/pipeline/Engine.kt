@@ -79,12 +79,14 @@ class Engine private constructor(private val app: Context) {
             if (BuildConfig.DEBUG) m.trace = { e -> android.util.Log.w("ocam", e.javaClass.name + e.stackTrace.take(8).joinToString("") { "\n  at " + it.className + "." + it.methodName + ":" + it.lineNumber }) }
         } }
 
-    private val pipeline by lazy { Pipeline(stage, maker, MediaAlbum(app), index, at = ::crashAt, done = ::published).also { it.trace = maker.trace } }
+    private val album by lazy { MediaAlbum(app) }
+    private val pipeline by lazy { Pipeline(stage, maker, album, index, at = ::crashAt, done = ::published).also { it.trace = maker.trace } }
 
     /** 进程启动时做一次：收拾上次留下的，有没处理完的就接着做。在处理线程上跑，不占主线程。 */
     private fun start() = worker.execute {
         try {
             stage.recover()
+            try { album.mend { name -> index.get(name)?.let { it.uri to it.sha256 } } } catch (e: Exception) { /* 补不了不耽误别的：下次启动再补 */ }
             // 不让上游在拍完以后清掉 EXIF（PLAN.md 6.2）：曝光、ISO 这几项要留给白名单挑。上游“更多设置”里的这一项在我们的界面里藏掉了
             val commons = app.getSharedPreferences(CamConfig.COMMON_SHARED_PREFS_NAME, Context.MODE_PRIVATE)
             if (commons.getBoolean(CamConfig.SettingValues.Key.REMOVE_EXIF_AFTER_CAPTURE, true)) commons.edit().putBoolean(CamConfig.SettingValues.Key.REMOVE_EXIF_AFTER_CAPTURE, false).apply()
