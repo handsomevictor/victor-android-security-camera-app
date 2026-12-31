@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下用的备份规则。我们最低是 Android 14，用不到，但清单里这一项还在，内容和 ocam_data_extraction_rules.xml 保持一样。 -->
+<full-backup-content>
+    <exclude domain="sharedpref" />
+    <exclude domain="file" path="keys" />
+    <exclude domain="file" path="stage" />
+    <exclude domain="database" path="ocam-index.db" />
+</full-backup-content>

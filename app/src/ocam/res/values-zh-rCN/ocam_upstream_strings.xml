@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  上游的文字的中文。上游只有英文，这里是全部（F21 第 1 条）。
+  没翻的几个不是给人读的话：start_value_timer、degree_format、percent_symbol、两个画幅的名字、
+  条码格式的名字（QR Code、Data Matrix、Aztec Code、PDF 417）和 time_options 那个数组（上游的代码要解析它）。
+  有测试看着：上游加了新的字符串、这里没跟上，电脑上的 UpstreamStringsTest 会红。
+-->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- 模式 -->
+    <string name="camera">照片</string>
+    <string name="video">视频</string>
+    <string name="portrait_mode">人像</string>
+    <string name="hdr_mode">HDR</string>
+    <string name="night_mode">夜景</string>
+    <string name="face_retouch_mode">美颜</string>
+    <string name="auto_mode">自动</string>
+    <string name="qr_scan_mode">扫码</string>
+
+    <!-- 权限 -->
+    <string name="camera_permission_dialog_title">需要相机权限</string>
+    <string name="camera_permission_dialog_message">没有相机权限就不能拍照。请到系统设置里打开。</string>
+    <string name="audio_permission_dialog_title">需要麦克风权限</string>
+    <string name="audio_permission_dialog_message">录带声音的视频要用麦克风。请到系统设置里打开。不需要声音的话，可以先把录音关掉，以后再到设置里打开。</string>
+    <string name="location_permission_dialog_title">需要位置权限</string>
+    <string name="location_permission_dialog_message">要在照片里记下位置，得有位置权限。请到系统设置里打开。</string>
+
+    <!-- 拍照界面：读屏念的名字和按钮 -->
+    <string name="flip_camera">切换前后镜头</string>
+    <string name="loading_camera">正在打开相机</string>
+    <string name="flash_mode">闪光灯</string>
+    <string name="zoom">变焦</string>
+    <string name="exposure_compensation">曝光补偿</string>
+    <string name="geo_tagging">记录位置</string>
+    <string name="torch">补光灯</string>
+    <string name="scan_result">扫码结果</string>
+    <string name="share_qr_text">分享扫到的文字</string>
+    <string name="open_with">打开方式</string>
+    <string name="copy_to_clipboard">复制</string>
+    <string name="retake">重拍</string>
+    <string name="capture">拍照</string>
+    <string name="confirm">确定</string>
+    <string name="open_gallery">打开相册</string>
+    <string name="pause_recording">暂停录像</string>
+    <string name="resume_recording">继续录像</string>
+    <string name="start_recording">开始录像</string>
+    <string name="stop_recording">停止录像</string>
+    <string name="turn_torch_on">打开补光灯</string>
+    <string name="turn_torch_off">关闭补光灯</string>
+    <string name="mute_audio">静音</string>
+    <string name="unmute_audio">取消静音</string>
+    <string name="flash_off">闪光灯：关</string>
+    <string name="flash_on">闪光灯：开</string>
+    <string name="flash_auto">闪光灯：自动</string>
+    <string name="grid_off">网格：关</string>
+    <string name="grid_3x3">网格：3×3</string>
+    <string name="grid_4x4">网格：4×4</string>
+    <string name="grid_golden_ratio">网格：黄金比例</string>
+    <string name="scan_all_formats">识别所有条码格式</string>
+    <string name="stop_scanning_all_formats">不再识别所有条码格式</string>
+    <string name="play_preview">播放预览</string>
+    <string name="aspect_ratio">画幅</string>
+    <string name="include_audio">录声音</string>
+    <string name="enable_eis">防抖</string>
+    <string name="video_quality">视频画质</string>
+    <string name="optimize_for">优先</string>
+    <string name="quality">画质</string>
+    <string name="latency">速度</string>
+    <string name="preview">预览</string>
+    <string name="play_video">播放视频</string>
+    <string name="file_info">文件信息</string>
+    <string name="delete_file">删除文件</string>
+    <string name="edit">编辑</string>
+    <string name="self_illumination">自拍补光</string>
+    <string name="focus_timeout">对焦保持</string>
+    <string name="timer">定时</string>
+    <string name="cancel_timer">取消定时</string>
+    <string name="video_capture_label">录像</string>
+    <string name="share_media">分享</string>
+    <string name="edit_with">用别的 App 编辑</string>
+    <string name="rec_without_audio">不带声音开始录像</string>
+    <string name="more_options">更多选项</string>
+    <string name="more_settings">设置</string>
+
+    <!-- “设置”页（页面上的字是我们自己的，见 ocam_more_strings.xml；这些留给上游别处用到时） -->
+    <string name="general">通用</string>
+    <string name="save_image_as_previewed">照片按预览保存</string>
+    <string name="save_as_image_preview_desc">照片存成预览里看到的样子（前置镜头不再左右颠倒）</string>
+    <string name="save_video_as_previewed">视频按预览保存</string>
+    <string name="save_as_video_preview_desc">视频存成预览里看到的样子（前置镜头不再左右颠倒）</string>
+    <string name="gyroscope_suggestions">水平提示</string>
+    <string name="gyroscope_setting_desc">手机拿歪时提示一下，帮你拍正</string>
+    <string name="camera_sounds">相机声音</string>
+    <string name="camera_sounds_desc">快门声和别的提示音</string>
+    <string name="storage">存储</string>
+    <string name="storage_location">保存位置</string>
+    <string name="revert_back_to_dcim">改回 DCIM</string>
+    <string name="image_quality">照片画质</string>
+    <string name="image_quality_desc" formatted="false">照片的压缩质量，1% 到 100%。</string>
+    <string name="photo">照片</string>
+    <string name="remove_exif_title">拍完去掉 EXIF</string>
+    <string name="remove_exif_subtitle">注意：记不记位置由另一个开关管，和这个无关</string>
+    <string name="video_setting_title">视频</string>
+    <string name="zsl_setting_title">零延迟快门</string>
+    <string name="zsl_setting_desc">按下就拍，更快。打开以后不等对焦。有的手机上这个功能有毛病。</string>
+    <string name="highest_res_setting">用最高分辨率拍照</string>
+    <string name="highest_res_setting_desc">用镜头支持的最高分辨率，不用默认的。有的手机上照片会非常大。</string>
+    <string name="wait_for_focus_lock">等对好焦再拍</string>
+
+    <!-- 通用的按钮 -->
+    <string name="location_is_disabled">位置服务关着</string>
+    <string name="settings">设置</string>
+    <string name="enable">打开</string>
+    <string name="ok">好</string>
+    <string name="yes">是</string>
+    <string name="no">否</string>
+    <string name="cancel">取消</string>
+    <string name="delete">删除</string>
+    <string name="show_details">查看详情</string>
+    <string name="disable_audio">关掉录音</string>
+
+    <!-- 相册和文件 -->
+    <string name="copied_text_to_clipboard">已复制</string>
+    <string name="share_text_via">分享文字</string>
+    <string name="unable_to_obtain_file_details">读不到这个文件的信息</string>
+    <string name="no_editor_app_error">手机上没有能编辑它的 App</string>
+    <string name="edit_not_allowed">从锁屏进来时不能编辑照片。</string>
+    <string name="sharing_not_allowed">从锁屏进来时不能分享照片。</string>
+    <string name="edit_image">编辑照片</string>
+    <string name="share_image">分享照片</string>
+    <string name="unable_to_share_media">这个文件分享不了</string>
+    <string name="unable_to_edit_media">这个文件编辑不了</string>
+    <string name="delete_title">确定删除？</string>
+    <string name="deleted_successfully">已删除</string>
+    <string name="deleting_unexpected_error">删除时出了错</string>
+    <string name="delete_description">"确定删除这个文件（%s）？"</string>
+    <string name="no_image">还没有拍过照片或视频。</string>
+    <string name="empty_gallery">没有找到拍过的照片或视频</string>
+    <string name="existing_no_image">没有照片了，回到相机。</string>
+    <string name="file_details">文件信息</string>
+    <string name="file_name_generic">文件名：</string>
+    <string name="not_found_generic">没有找到</string>
+    <string name="file_size">大小：</string>
+    <string name="file_path">位置：</string>
+    <string name="resolution">分辨率：</string>
+    <string name="duration">时长：</string>
+    <string name="file_created_on">创建时间：</string>
+    <string name="last_modified_on">修改时间：</string>
+    <string name="inaccessible_image">照片 %s 打不开</string>
+    <string name="inaccessible_video">视频 %s 打不开</string>
+    <string name="main_storage">手机存储</string>
+    <string name="file_already_exists">文件已经在这里：%s</string>
+    <string name="file_does_not_exist">这里没有文件：%s</string>
+
+    <!-- 相机出的问题 -->
+    <string name="bind_failure">相机打不开，是系统或硬件的问题。重启手机试试。</string>
+    <string name="extension_mode_unavailable">这台手机用不了这个模式。</string>
+    <string name="quality_unsupported">这个镜头不支持 %1$s，改用别的画质录。</string>
+    <string name="camera_provider_init_failure">相机启动不了，是系统或硬件的问题。重启手机试试。</string>
+    <string name="extensions_manager_init_failure">相机的扩展模式启动不了，是系统或硬件的问题，这些模式暂时用不了。重启手机试试。</string>
+    <string name="unsupported_taking_picture_while_recording">照现在的设置，这台手机不能边录像边拍照。</string>
+    <string name="location_unavailable">现在拿不到位置，这一张没有记位置</string>
+    <string name="no_barcode_selected">手动模式下至少要选一种条码格式</string>
+    <string name="flash_unavailable_in_selected_mode">这个模式下不能用闪光灯。</string>
+    <string name="front_camera_unavailable">没有找到前置镜头，过一会儿再试。</string>
+    <string name="rear_camera_unavailable">没有找到后置镜头，过一会儿再试。</string>
+    <string name="qr_rear_camera_unavailable">后置镜头用不了，改用前置镜头扫码。</string>
+    <string name="more_settings_unavailable_during_recording">录像时不能打开别的页面</string>
+    <string name="toggle_geo_tagging_unsupported_while_recording">录像中不能改“记录位置”</string>
+    <string name="flash_switch_unsupported">这个模式下不能切换闪光灯</string>
+    <string name="four_by_three_unsupported_in_video">录像不支持 4:3</string>
+    <string name="flash_unavailable_in_current_mode">这个模式下不能用闪光灯和补光灯</string>
+    <string name="unexpected_error_while_setting_focus_timeout">设置对焦保持时间时出了错</string>
+    <string name="unexpected_error_while_setting_timer_duration">设置定时时出了错</string>
+    <string name="image_taken_in_this_mode_does_not_contain_extra_data">这个模式拍的照片不带额外的 EXIF 信息</string>
+    <string name="couldnt_exclude_qr_format">不能去掉 %s：手动模式下至少要留一种格式。</string>
+
+    <!-- 保存位置 -->
+    <string name="folder_not_found">找不到保存位置</string>
+    <string name="reverting_to_default_folder">原来选的保存位置好像被删掉了，已经改回默认的 DCIM 文件夹。需要的话请重新选一个。</string>
+    <string name="storage_location_updated">保存位置已改为 %s</string>
+    <string name="no_directory_selected">没有选文件夹</string>
+    <string name="choose_storage_location">选择保存位置</string>
+    <string name="are_you_sure">确定吗？</string>
+    <string name="revert_to_default_directory">改回默认的保存位置？</string>
+    <string name="reverted_to_default_directory">已改回默认的保存位置</string>
+    <string name="already_using_default_directory">现在用的就是默认的保存位置</string>
+    <string name="photo_quality_number_limit" tools:ignore="PluralsCandidate">照片画质只能在 %1$d 到 %2$d 之间</string>
+    <string name="invalid_photo_quality_value">照片画质的数值不对</string>
+
+    <!-- 拍照和录像的结果 -->
+    <string name="capturing_image">正在拍…</string>
+    <string name="image_captured_successfully">拍好了</string>
+    <string name="unable_to_capture_image">没拍成</string>
+    <string name="unable_to_capture_image_verbose">没拍成，错误代码：%d</string>
+    <string name="unable_to_save_image">照片没存下来</string>
+    <string name="unable_to_save_image_verbose">照片没存下来，出错的地方：%s</string>
+    <string name="recording_too_short_to_be_saved">录得太短，没有保存</string>
+    <string name="unable_to_save_video">视频没存下来</string>
+    <string name="unable_to_save_video_verbose">视频没存下来，错误代码：%d</string>
+    <string name="unable_to_play_video">这个视频放不了</string>
+    <string name="recording_stopped_storage_almost_full">存储快满了，录像已停止</string>
+    <string name="recording_stopped_camera_lost">相机停止工作，录像已停止</string>
+    <string name="recording_not_started_camera_lost">相机停止工作，没能开始录像</string>
+    <string name="error_during_recording">结束这段录像时出了错，错误代码：%d</string>
+    <string name="unable_to_access_output_file">打不开要写的文件</string>
+    <string name="please_wait_for_image_to_get_captured_before_sharing">照片还没拍好，等一下再长按分享</string>
+    <string name="audio_permission_failed_in_recording">录像中不能申请麦克风权限</string>
+    <string name="tap_to_mute_audio">点一下静音</string>
+    <string name="tap_to_unmute_audio">点一下取消静音</string>
+    <string name="video_audio_recording_muted">这段视频的声音已静音</string>
+    <string name="video_audio_recording_unmuted">这段视频的声音已恢复</string>
+</resources>

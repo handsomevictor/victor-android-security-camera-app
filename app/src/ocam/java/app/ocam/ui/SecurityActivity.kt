@@ -1,0 +1,70 @@
+package app.ocam.ui
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.appcompat.app.AppCompatActivity
+import app.grapheneos.camera.R
+import app.ocam.Prefs
+
+/**
+ * “安全”页（F9），照 design/ 的图 09、10。每个开关下面一句话说明它做什么；从下一张照片起生效，不改旧照片。
+ * 关掉签名时“联网盖时间戳”不能用；关掉隐形水印时“原图还原”一起关。
+ */
+class SecurityActivity : AppCompatActivity() {
+    private lateinit var prefs: Prefs
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        prefs = Prefs(this)
+        val page = ListPage(this, getString(R.string.ocam_tool_security), getString(R.string.ocam_security_intro))
+
+        // 保护
+        val protect = page.group(getString(R.string.ocam_group_protect))
+        lateinit var restore: ListPage.Toggle
+        lateinit var stamp: ListPage.Toggle
+        fun sync() {
+            restore.enabled = prefs.watermark
+            restore.checked = prefs.restore
+            restore.subtitle = getString(if (prefs.watermark) R.string.ocam_restore_sub else R.string.ocam_restore_needs)
+            stamp.enabled = prefs.sign
+            stamp.checked = prefs.stamp
+            stamp.subtitle = getString(when {
+                !prefs.sign -> R.string.ocam_stamp_needs
+                prefs.stamp -> R.string.ocam_stamp_on
+                prefs.updates -> R.string.ocam_stamp_off
+                else -> R.string.ocam_stamp_offline                       // 两个要联网的都关着才说“完全不联网”
+            })
+        }
+        protect.toggle(getString(R.string.ocam_sign), getString(R.string.ocam_sign_sub), prefs.sign) { prefs.sign = it; sync() }.view.id = R.id.ocam_row_sign
+        protect.toggle(getString(R.string.ocam_watermark), getString(R.string.ocam_watermark_sub), prefs.watermark) { prefs.watermark = it; sync() }.view.id = R.id.ocam_row_watermark
+        restore = protect.toggle(getString(R.string.ocam_restore), getString(R.string.ocam_restore_sub), prefs.restore) { prefs.restore = it; sync() }
+        restore.view.id = R.id.ocam_row_restore
+
+        // 时间。第一行是写死的说明，用提醒色
+        val time = page.group(getString(R.string.ocam_group_time))
+        time.note(getString(R.string.ocam_time_title), getString(R.string.ocam_time_warning), warning = true).view.id = R.id.ocam_row_time
+        stamp = time.toggle(getString(R.string.ocam_stamp), null, prefs.stamp) { prefs.stamp = it; sync() }
+        stamp.view.id = R.id.ocam_row_stamp
+        sync()
+
+        // 写进锁盒的信息：和“设置”页最上面那一组是同一份（BoxRows）
+        BoxRows.add(this, page.group(getString(R.string.ocam_group_box)), prefs)
+
+        // 可见水印：关、分享时加、写进原图
+        val visible = page.group(getString(R.string.ocam_group_visible))
+        val subs = listOf(R.string.ocam_visible_off_sub, R.string.ocam_visible_share_sub, R.string.ocam_visible_embed_sub)
+        lateinit var seg: ListPage.Segments
+        seg = visible.segments(getString(R.string.ocam_visible_title), getString(subs[Prefs.VISIBLE.indexOf(prefs.visible)]),
+            listOf(getString(R.string.ocam_visible_off), getString(R.string.ocam_visible_share), getString(R.string.ocam_visible_embed)), Prefs.VISIBLE.indexOf(prefs.visible)) { i ->
+            prefs.visible = Prefs.VISIBLE[i]
+            seg.row.subtitle = getString(subs[i])
+        }
+        seg.bar.id = R.id.ocam_row_visible
+
+        // 其他
+        val other = page.group(getString(R.string.ocam_group_other))
+        other.toggle(getString(R.string.ocam_weekly), getString(R.string.ocam_weekly_sub), prefs.weekly) { prefs.weekly = it }.view.id = R.id.ocam_row_weekly
+        other.nav(getString(R.string.ocam_keys), getString(R.string.ocam_keys_sub)) { startActivity(Intent(this, KeysActivity::class.java)) }.view.id = R.id.ocam_row_keys
+        other.nav(getString(R.string.ocam_selftest_row), getString(R.string.ocam_selftest_row_sub)) { startActivity(Intent(this, SelfTestActivity::class.java)) }.view.id = R.id.ocam_row_selftest
+    }
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 结果里的一项：上面是名字，下面是数。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp">
+
+    <TextView
+        android:id="@+id/ocam_row_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/ocam_text_secondary"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/ocam_row_value"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/ocam_text"
+        android:textSize="16sp" />
+</LinearLayout>

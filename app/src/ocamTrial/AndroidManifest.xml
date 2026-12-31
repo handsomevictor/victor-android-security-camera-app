@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只有调试版和试用版有：桌面上多一个“自检”图标，方便在手机上测。正式版从“安全”页进。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity-alias
+            android:name="app.ocam.ui.SelfTestLauncher"
+            android:exported="true"
+            android:label="@string/ocam_selftest_launcher"
+            android:targetActivity="app.ocam.ui.SelfTestActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

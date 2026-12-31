@@ -1,0 +1,66 @@
+{
+ "说明": "tools/attacks.py make 生成的。ok 开头的是没动过的对照，必须验得过；别的都是伪造的，必须认得出。fake_time 是伪造的记录里写的时间。",
+ "fake_time": "2019-01-01T00:00:00+00:00",
+ "files": {
+  "attack-ok.jpg": {
+   "genuine": true,
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
+   "pq": false
+  },
+  "attack-orphan.jpg": {
+   "genuine": false,
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
+   "pq": false
+  },
+  "attack-two-roots.jpg": {
+   "genuine": false,
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
+   "pq": false
+  },
+  "attack-odd-label.jpg": {
+   "genuine": false,
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
+   "pq": false
+  },
+  "attack-odd-label-trusted.jpg": {
+   "genuine": false,
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
+   "pq": false
+  },
+  "attack-odd-label-swap.jpg": {
+   "genuine": false,
+   "fingerprint": "e0f92002aa53aa4bf74f60ad67bc90bdb96adaf77cc33b8ea9a980c3dcee0cc5",
+   "pq": false
+  },
+  "attack-ok-pq.jpg": {
+   "genuine": true,
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
+   "pq": true
+  },
+  "attack-orphan-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
+   "pq": true
+  },
+  "attack-two-roots-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
+   "pq": true
+  },
+  "attack-odd-label-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
+   "pq": true
+  },
+  "attack-odd-label-trusted-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
+   "pq": true
+  },
+  "attack-odd-label-swap-pq.jpg": {
+   "genuine": false,
+   "fingerprint": "daf72dddcd27658cba19545b8a63f40376c1b68be19e928188225585fb09f478",
+   "pq": true
+  }
+ }
+}

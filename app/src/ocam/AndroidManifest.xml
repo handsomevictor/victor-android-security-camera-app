@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 我们自己的清单，会自动和上游的合并。上游的清单不改。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 默认不联网。ONNX Runtime 的安卓包自己带了联网权限和一个上报使用情况的启动组件（TelemetryInitializer），
+         这里把三样都去掉：没有联网权限，它想连也连不出去。第 7 步给 Net.kt 加回联网权限时，上报组件仍然要去掉，
+         并且要测 ONNX Runtime 不会自己联网（docs/LESSONS.md 第 34 条）。 -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <!-- c2pa-android 自带“用指纹”的权限，给它那几个现成的签名器用的。我们不用它们（F8：签名不要求每次按指纹），去掉。 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+
+    <!-- 处理照片的前台服务要它。WorkManager 自己也带了这一个，还带了开机后接着做用的 RECEIVE_BOOT_COMPLETED；
+         它带的 ACCESS_NETWORK_STATE 上面已经去掉：我们的任务不加网络条件，用不到。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 开机后接着处理没做完的照片。WorkManager 本来就带着它；我们自己的 BootReceiver 也要用，所以写明。不用用户点同意。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- 上游在 buildTypes 里写死了 app_name，优先级比风味高，所以应用名用我们自己的字符串盖过去（PLAN.md 第 11 节）。 -->
+    <!-- 备份规则换成我们的：多排除 keys/（钥匙文件带到别的手机上解不开）。见 res/xml/ocam_data_extraction_rules.xml。 -->
+    <application
+        android:label="@string/ocam_name"
+        android:dataExtractionRules="@xml/ocam_data_extraction_rules"
+        android:fullBackupContent="@xml/ocam_full_backup_content"
+        tools:replace="android:label,android:dataExtractionRules,android:fullBackupContent">
+
+        <!-- 上游给这个入口单独写了名字（双击电源键、别的 App 调相机时，选择框里显示的就是它），也要盖过去。
+             上游清单里每一处 @string/app_name 都要在这里盖一遍；漏了的话 FlavorTest 会变红。 -->
+        <activity-alias
+            android:name=".ui.activities.CameraLauncher"
+            android:label="@string/ocam_name"
+            android:targetActivity=".ui.activities.MainActivity"
+            tools:replace="android:label" />
+
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+
+        <!-- 暂存目录对上游的门面（PLAN.md 第 6 节）：刚拍的照片先写到这里，处理好了再进相册。
+             不对外，也不给临时授权：还没处理的原图不能从这里分享出去。 -->
+        <provider
+            android:name="app.ocam.pipeline.StageProvider"
+            android:authorities="${applicationId}.stage"
+            android:exported="false"
+            android:grantUriPermissions="false" />
+
+        <!-- 处理照片的前台服务（F2 第 6 条）。shortService：系统给大约 3 分钟，到时限由 WorkManager 接着做。 -->
+        <service
+            android:name="app.ocam.pipeline.SealService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <!-- 开机（解锁）以后接着处理暂存里没做完的照片（F2-3）。不对外：只有系统发的开机广播进得来。 -->
+        <receiver
+            android:name="app.ocam.pipeline.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- “安全”页（F9）。不对外，只能从拍照界面的工具排进。 -->
+        <activity
+            android:name="app.ocam.ui.SecurityActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:label="@string/ocam_tool_security"
+            android:theme="@style/Theme.Ocam.List" />
+
+        <!-- 钥匙页（F8 第 9 条）。不对外。 -->
+        <activity
+            android:name="app.ocam.ui.KeysActivity"
+            android:exported="false"
+            android:label="@string/ocam_keys"
+            android:theme="@style/Theme.Ocam.List" />
+
+        <!-- 第一次打开（F19）。不对外：只有从桌面图标打开相机时由我们自己带出来。不进“最近任务”，免得划回来又看到它。 -->
+        <activity
+            android:name="app.ocam.ui.WelcomeActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Ocam.List" />
+
+        <!-- 自检页（F20）。不对外：正式版只能从 App 里进；调试版和试用版另有一个桌面图标（见 src/ocamDebug、src/ocamTrial）。 -->
+        <activity
+            android:name="app.ocam.ui.SelfTestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:label="@string/ocam_selftest_title"
+            android:theme="@style/Theme.Ocam.List" />
+
+    </application>
+
+</manifest>

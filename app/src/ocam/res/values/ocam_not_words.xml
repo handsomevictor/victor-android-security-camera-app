@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 上游这几条不是给人读的话：数字的格式、画幅的名字、条码格式的名字。各种语言里写法都一样，不用翻。
+     上游没有标 translatable="false"，我们加了中文以后发布版的 lint 会把它们当成漏翻（MissingTranslation），编不过。
+     上游的文件不能改，所以在这里用同名的字符串盖过去，内容一个字不差，只多这个标记。
+     UpstreamStringsTest 盯着：这里的内容和上游的必须一样，上游改了这里也要跟着改。 -->
+<resources>
+    <string name="start_value_timer" translatable="false">00:00</string>
+    <string name="degree_format" translatable="false">%d°</string>
+    <string name="percent_symbol" translatable="false">%</string>
+    <string name="aspect_ratio_16_9" translatable="false">16:9</string>
+    <string name="aspect_ratio_4_3" translatable="false">4:3</string>
+    <string name="qr_scan" translatable="false">QR Code</string>
+    <string name="data_matrix" translatable="false">Data Matrix</string>
+    <string name="aztec_code" translatable="false">Aztec Code</string>
+    <string name="pdf_417" translatable="false">PDF 417</string>
+</resources>

@@ -1,0 +1,61 @@
+{
+  "env": {
+    "ANDROID_ADB_SERVER_PORT": "15640",
+    "ADB_USB": "0",
+    "ADB_MDNS": "0",
+    "ADB_EMU": "0",
+    "ANDROID_SERIAL": "emulator-5640",
+    "GRADLE_OPTS": "-Dorg.gradle.workers.max=4 -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon.idletimeout=600000"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session.py\"", "timeout": 30 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\"", "timeout": 30 }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(python3 tools/emu.py *)",
+      "Bash(python3 tools/phone.py status)",
+      "Bash(python3 tools/phone.py done)",
+      "Bash(uv run *)",
+      "Bash(./gradlew assemble*)",
+      "Bash(./gradlew test*)",
+      "Bash(./gradlew lint*)",
+      "Bash(npm --prefix web-verify *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr ready *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr merge * --merge *)",
+      "Bash(gh run *)"
+    ],
+    "ask": [
+      "Bash(python3 tools/phone.py allow*)",
+      "Bash(tools/phone.py allow*)",
+      "Bash(uv run tools/phone.py allow*)"
+    ],
+    "deny": [
+      "Bash(adb *)",
+      "Bash(emulator *)",
+      "Bash(./gradlew *connected*)",
+      "Bash(./gradlew *install*)",
+      "Bash(git push *--force*)",
+      "Read(~/original-release/**)"
+    ]
+  }
+}

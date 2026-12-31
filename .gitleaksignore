@@ -1,0 +1,10 @@
+# gitleaks 认错的地方。一行一个指纹：提交号:文件:规则:行号。
+# 只写查过、确实不是密钥的；作者同意一处才加一处（2026-12-31 同意了下面 3 处）。
+# 要知道它报的是哪一行，见 docs/LESSONS.md 第 149 条。
+
+# 一行普通的测试代码，里面有 key 这个变量名，没有任何密钥的值。
+f90d096085500045b7886fc2efa2b741d5cae83b:app/src/testOcam/java/app/ocam/mark/MarkTest.kt:generic-api-key:59
+
+# 假的测试密钥的 SHA-256（不是密钥本身）。假恢复密钥是字节 0 到 15，谁都能算出来，不保护任何东西。
+2a9a1cfce8170a5bd47555de3cc416031147d69c:tools/vectors.json:generic-api-key:299
+2a9a1cfce8170a5bd47555de3cc416031147d69c:tools/vectors.json:generic-api-key:300

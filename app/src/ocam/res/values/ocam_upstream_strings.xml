@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 上游的文字里要换说法的：同名，盖过上游的。模式名上游是全大写，这里照 design/DESIGN.md 的样子写 -->
+<resources>
+    <string name="camera">Photo</string>
+    <string name="video">Video</string>
+    <string name="portrait_mode">Portrait</string>
+    <string name="hdr_mode">HDR</string>
+    <string name="night_mode">Night</string>
+    <string name="face_retouch_mode">Retouch</string>
+    <string name="auto_mode">Auto</string>
+    <string name="qr_scan_mode">Scan</string>
+</resources>

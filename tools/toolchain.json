@@ -1,0 +1,48 @@
+{
+  "说明": "这个项目自己的工具，全部装在仓库里的 .local/，由 tools/setup_local.py 照这张表下载、核对、解开。不用全局的 JDK、Android SDK 和模拟器。要升级就改这里的版本、地址和校验值，再运行 setup_local.py。只支持 Apple 芯片的 Mac。",
+  "jdk": {
+    "25": {
+      "用途": "运行 Gradle",
+      "version": "25.0.5.1+2",
+      "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz",
+      "sha256": "248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b",
+      "装到": ".local/jdk/25"
+    },
+    "17": {
+      "用途": "编译，和上游一样",
+      "version": "17.0.21.1+2",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz",
+      "sha256": "2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109",
+      "装到": ".local/jdk/17"
+    }
+  },
+  "android_sdk": {
+    "装到": ".local/android-sdk",
+    "cmdline_tools": {
+      "用途": "android 命令（装下面的包）和 avdmanager（建模拟器）",
+      "version": "24.0",
+      "url": "https://dl.google.com/android/repository/commandlinetools-mac_arm64-17093898_latest.zip",
+      "sha1": "5b48dd166df0f8c1fd468a2420f1b763df069a9c"
+    },
+    "packages": {
+      "platform-tools": {"version": "37.0.3", "用途": "adb。只连本项目自己的模拟器（端口 15660），不看 USB"},
+      "emulator": {"version": "37.3.10", "用途": "模拟器程序"},
+      "system-images/android-37.0/google_apis/arm64-v8a": {"version": "8", "用途": "模拟器的系统镜像，Android 17"},
+      "platforms/android-37.0": {"version": "2", "用途": "编译用的 Android 17 接口，上游的 compileSdk 是 37"},
+      "build-tools/37.0.0": {"version": "37.0.0", "用途": "aapt2、apksigner 等，上游的 buildToolsVersion"},
+      "ndk/30.0.16248370": {"version": "30.0.16248370", "用途": "编译 libocam（app/src/ocam/cpp）的安卓版，上游的 ndkVersion"},
+      "cmake/3.22.1": {"version": "3.22.1", "用途": "编译 libocam：安卓版由 Gradle 调用，电脑版（单元测试用）由 ocamHostNative 任务调用"}
+    },
+    "按需": "编译时缺的 platforms、build-tools、ndk、cmake，Gradle 会自己装进 .local/android-sdk；装好以后把名字和版本补进 packages，以后就固定了。",
+    "licenses": ["android-sdk-license", "android-sdk-arm-dbt-license"],
+    "许可说明": "装 Android SDK 要接受 Google 的许可协议：android-sdk-license 管大部分工具，android-sdk-arm-dbt-license 管 ARM 的系统镜像。只有作者同意以后，才能带 --accept-licenses 运行。接受的记录在 .local/android-sdk/licenses/。",
+    "统计": "android 命令默认会向 Google 上报用了哪些命令和选项。setup_local.py 每次都带 --no-metrics；自己直接运行它时也要带上。"
+  },
+  "c2patool": {
+    "用途": "在电脑上验证手机签出来的照片（F6-1）。C2PA 官方的命令行工具，开源（Apache-2.0 / MIT）",
+    "version": "0.27.23",
+    "url": "https://github.com/contentauth/c2pa-rs/releases/download/c2patool-v0.27.23/c2patool-v0.27.23-universal-apple-darwin.zip",
+    "sha256": "380647e657ed16bb7e61982bd52f6c0b49a1cd92f09dbef49febd0f4c439a673",
+    "装到": ".local/tools/c2patool"
+  }
+}

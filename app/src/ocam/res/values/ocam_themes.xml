@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- “安全”“自检”这类列表页：跟随系统的深浅色（design/DESIGN.md）。 -->
+<resources>
+    <style name="Theme.Ocam.List" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:colorBackground">@color/ocam_page</item>
+        <item name="android:windowBackground">@color/ocam_page</item>
+        <item name="colorPrimary">@color/ocam_jade</item>
+        <item name="colorOnPrimary">@color/ocam_on_jade</item>
+        <item name="colorSurface">@color/ocam_card</item>
+        <item name="colorOnSurface">@color/ocam_text</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Ocam.Button" parent="Widget.Material3.Button">
+        <item name="android:minHeight">52dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="backgroundTint">@color/ocam_jade</item>
+        <item name="android:textColor">@color/ocam_on_jade</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+    </style>
+
+    <style name="Ocam.Button.Secondary">
+        <item name="backgroundTint">@color/ocam_button_secondary</item>
+        <item name="android:textColor">@color/ocam_text</item>
+    </style>
+</resources>

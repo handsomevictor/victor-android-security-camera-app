@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 系统的云备份和换机迁移带走什么。上游只排除了设置；我们再排除 keys/：里面的东西是用这部手机钥匙库里的钥匙加密的，
+     钥匙库的钥匙不会跟着走，带到别的手机上解不开，还会让 App 以为钥匙文件坏了（PLAN.md 6.2）。
+     stage/ 是暂存的照片，ocam-index.db 是索引：里面的地址换了手机就不对了，照片本身在相册里，跟着相册走。
+     改了这里，ocam_full_backup_content.xml 也要改。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" />
+        <exclude domain="file" path="keys" />
+        <exclude domain="file" path="stage" />
+        <exclude domain="database" path="ocam-index.db" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" />
+        <exclude domain="file" path="keys" />
+        <exclude domain="file" path="stage" />
+        <exclude domain="database" path="ocam-index.db" />
+    </device-transfer>
+</data-extraction-rules>

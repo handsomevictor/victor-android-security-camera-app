@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 默认语言是英文；中文在 values-zh-rCN/ 的同名文件里。两边的名字要一样多。 -->
+<resources>
+    <string name="ocam_selftest_title">Self-test</string>
+    <string name="ocam_selftest_launcher">Original self-test</string>
+    <string name="ocam_selftest_intro">Runs the whole processing 25 times on generated sample pictures to measure how long one photo takes on this phone and whether it gets hot. It stays offline and does not touch your photos. It takes a few minutes.</string>
+    <string name="ocam_selftest_start">Start</string>
+    <string name="ocam_selftest_stop">Stop</string>
+    <string name="ocam_selftest_stopping">Stopping…</string>
+    <string name="ocam_selftest_again">Run again</string>
+    <string name="ocam_selftest_save">Save the report elsewhere</string>
+    <string name="ocam_selftest_preparing">Getting ready</string>
+    <string name="ocam_selftest_progress">Photo %1$d of %2$d</string>
+    <string name="ocam_selftest_last">The last one took %1$s s</string>
+    <string name="ocam_selftest_stopped">Stopped. No report was made.</string>
+    <string name="ocam_selftest_failed">Did not finish: %1$s</string>
+    <string name="ocam_selftest_result_time">Processing one photo</string>
+    <string name="ocam_selftest_result_time_value">Median %1$s s, fastest %2$s, slowest %3$s</string>
+    <string name="ocam_selftest_result_heat">Heat (highest system thermal status reached)</string>
+    <string name="ocam_selftest_result_memory">Peak memory</string>
+    <string name="ocam_selftest_result_memory_value">%1$d MB</string>
+    <string name="ocam_selftest_result_check">Restore, read watermark, signature</string>
+    <string name="ocam_selftest_result_sign">Signing one photo</string>
+    <string name="ocam_selftest_result_sign_value">%1$d ms</string>
+    <string name="ocam_selftest_result_key1">First signing key (P-384)</string>
+    <string name="ocam_selftest_result_key2">Second signing key (ML-DSA-65)</string>
+    <string name="ocam_key_strongbox">In the separate security chip</string>
+    <string name="ocam_key_tee">In the processor’s secure area</string>
+    <string name="ocam_key_keystore">In the keystore, not in secure hardware</string>
+    <string name="ocam_key_wrapped">Software key, stored encrypted by a keystore key</string>
+    <string name="ocam_key_none">None: this phone does not support it</string>
+    <string name="ocam_key_unknown">Unknown</string>
+    <string name="ocam_selftest_result_check_ok">All %1$d correct</string>
+    <string name="ocam_selftest_result_check_bad">%2$d of %1$d wrong</string>
+    <string name="ocam_selftest_verdict_ok">Passed: one photo takes no more than 10 seconds and the phone did not slow down from heat.</string>
+    <string name="ocam_selftest_verdict_slow">Not passed: one photo takes more than 10 seconds, or the phone slowed down from heat. Give the report to the developer.</string>
+    <string name="ocam_selftest_verdict_no_thermal">The thermal status of this phone cannot be read, so this does not count as passed. Give the report to the developer.</string>
+    <string name="ocam_selftest_verdict_wrong">Some photos could not be restored, had an unreadable watermark, or a wrong signature. Give the report to the developer.</string>
+    <string name="ocam_selftest_report_at">The report is saved in this app’s own folder: reports/%1$s</string>
+    <string name="ocam_selftest_saved">Saved</string>
+    <string name="ocam_selftest_not_saved">Not saved</string>
+    <string-array name="ocam_thermal">
+        <item>Normal</item>
+        <item>Light</item>
+        <item>Moderate</item>
+        <item>Severe, already slowed down</item>
+        <item>Critical</item>
+        <item>Emergency</item>
+        <item>Shutting down</item>
+    </string-array>
+    <string name="ocam_thermal_unknown">Cannot be read</string>
+    <string name="ocam_work_channel">Processing photos</string>
+    <string name="ocam_work_title">Protecting the photo you just took</string>
+    <string name="ocam_unprotected_channel">Photos saved without protection</string>
+    <plurals name="ocam_unprotected_title">
+        <item quantity="one">A photo was saved without protection</item>
+        <item quantity="other">%d photos were saved without protection</item>
+    </plurals>
+    <plurals name="ocam_unprotected_text">
+        <item quantity="one">It is in your gallery as the camera shot it, with no signature and no watermark.</item>
+        <item quantity="other">They are in your gallery as the camera shot them, with no signature and no watermark.</item>
+    </plurals>
+</resources>

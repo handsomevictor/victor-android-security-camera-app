@@ -1,0 +1,484 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  “设置”页：盖过上游的 more_settings.xml，换成列表页的样子（design/DESIGN.md）。
+  上游的每个控件 id 和类型都留着（它的代码按这些 id 找控件）；左边的小图标不用了，设成 0 大小。
+  “保存到”下面那一行字自己也能点（上游这样做的），所以给它 48 dp 高，上下各往外借 12 dp，看起来还是紧挨着标题的一行小字。
+-->
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/ocam_page"
+    android:theme="@style/ThemeOverlay.Ocam.More">
+
+    <com.google.android.material.appbar.AppBarLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/ocam_page"
+        android:fitsSystemWindows="true"
+        app:elevation="0dp"
+        app:liftOnScroll="false">
+
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/app_bar"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="@color/ocam_page"
+            app:contentInsetStartWithNavigation="0dp"
+            app:navigationContentDescription="@string/ocam_back"
+            app:navigationIcon="@drawable/ocam_ic_back"
+            app:navigationIconTint="@color/ocam_text" />
+
+    </com.google.android.material.appbar.AppBarLayout>
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/scroll_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:orientation="vertical"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior">
+
+        <LinearLayout
+            android:id="@+id/root_view"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="28dp">
+
+            <TextView
+                android:id="@+id/ocam_more_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:accessibilityHeading="true"
+                android:letterSpacing="-0.01"
+                android:text="@string/ocam_more_title"
+                android:textColor="@color/ocam_text"
+                android:textSize="32sp"
+                android:textStyle="bold" />
+
+            <!-- 最上面、最大的一组：写进锁盒的信息，一项一个开关，默认都关。app.ocam.ui.MorePage 往这里放 -->
+            <LinearLayout
+                android:id="@+id/ocam_more_seal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:id="@+id/general_settings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Ocam.More.Label"
+                    android:text="@string/ocam_more_general" />
+
+                <LinearLayout style="@style/Ocam.More.Card">
+
+                    <LinearLayout
+                        android:id="@+id/gyroscope_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/gyroscope_setting_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/gyroscope_setting_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_level" />
+
+                            <TextView
+                                android:id="@+id/gyroscope_setting_description"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/ocam_more_level_sub" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/gyroscope_setting_switch"
+                            android:contentDescription="@string/ocam_more_level"
+                            style="@style/Ocam.More.Switch" />
+
+                    </LinearLayout>
+
+                    <View style="@style/Ocam.More.Divider" />
+
+                    <LinearLayout
+                        android:id="@+id/camera_sounds_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/camera_sounds_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/camera_sounds_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_sounds" />
+
+                            <TextView
+                                android:id="@+id/camera_sounds_description"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/ocam_more_sounds_sub" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/camera_sounds_switch"
+                            android:contentDescription="@string/ocam_more_sounds"
+                            style="@style/Ocam.More.Switch" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/photo_settings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Ocam.More.Label"
+                    android:text="@string/ocam_more_photo" />
+
+                <LinearLayout style="@style/Ocam.More.Card">
+
+                    <LinearLayout
+                        android:id="@+id/zsl_setting"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout style="@style/Ocam.More.RowInner">
+
+                            <ImageView
+                                android:id="@+id/zsl_icon"
+                                android:layout_width="0dp"
+                                android:layout_height="0dp"
+                                android:importantForAccessibility="no" />
+
+                            <LinearLayout style="@style/Ocam.More.Texts">
+
+                                <TextView
+                                    android:id="@+id/zsl_setting_title"
+                                    style="@style/Ocam.More.Title"
+                                    android:text="@string/ocam_more_zsl" />
+
+                                <TextView
+                                    android:id="@+id/zsl_setting_subtitle"
+                                    style="@style/Ocam.More.Sub"
+                                    android:text="@string/ocam_more_zsl_sub" />
+
+                            </LinearLayout>
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/zsl_setting_toggle"
+                                android:contentDescription="@string/ocam_more_zsl"
+                                style="@style/Ocam.More.Switch" />
+
+                        </LinearLayout>
+
+                        <View style="@style/Ocam.More.Divider" />
+
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/save_image_as_preview_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/save_image_as_preview_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/save_image_as_preview_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_mirror_photo" />
+
+                            <TextView
+                                android:id="@+id/save_image_as_preview_subtitle"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/ocam_more_mirror_photo_sub" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/save_image_as_preview_toggle"
+                            android:contentDescription="@string/ocam_more_mirror_photo"
+                            style="@style/Ocam.More.Switch" />
+
+                    </LinearLayout>
+
+                    <View style="@style/Ocam.More.Divider" />
+
+                    <LinearLayout
+                        android:id="@+id/photo_quality_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/photo_quality_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/photo_quality_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_quality" />
+
+                            <TextView
+                                android:id="@+id/photo_quality_subtitle"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/ocam_more_quality_sub" />
+
+                        </LinearLayout>
+
+                        <EditText
+                            android:id="@+id/photo_quality"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:background="@null"
+                            android:clickable="true"
+                            android:focusableInTouchMode="true"
+                            android:gravity="center_vertical|end"
+                            android:imeOptions="actionDone"
+                            android:importantForAutofill="no"
+                            android:inputType="number"
+                            android:maxLength="3"
+                            android:minWidth="48dp"
+                            android:minHeight="48dp"
+                            android:textColor="@color/ocam_jade"
+                            android:textSize="17sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:importantForAccessibility="no"
+                            android:text="@string/percent_symbol"
+                            android:textColor="@color/ocam_text_secondary"
+                            android:textSize="17sp" />
+
+                    </LinearLayout>
+
+                    <View style="@style/Ocam.More.Divider" />
+
+                    <LinearLayout
+                        android:id="@+id/highest_res_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/highest_res_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/highest_res_setting_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_highres" />
+
+                            <TextView
+                                android:id="@+id/highest_res_setting_subtitle"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/ocam_more_highres_sub" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/highest_res_setting_toggle"
+                            android:contentDescription="@string/ocam_more_highres"
+                            style="@style/Ocam.More.Switch" />
+
+                    </LinearLayout>
+
+                    <!-- 上游的“拍完清除 EXIF”：我们不用它（EXIF 由自己的白名单过滤，见 PLAN.md 6.2），这一行不显示 -->
+                    <LinearLayout
+                        android:id="@+id/remove_exif_setting"
+                        style="@style/Ocam.More.Row"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/remove_exif_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/remove_exif_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/remove_exif_title" />
+
+                            <TextView
+                                android:id="@+id/remove_exif_subtitle"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/remove_exif_subtitle" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/remove_exif_toggle"
+                            android:contentDescription="@string/remove_exif_title"
+                            style="@style/Ocam.More.Switch" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <!-- 上游放在下拉面板里的三样（等对焦、对焦保持多久、自拍补光）：app.ocam.ui.MorePage 往这里放 -->
+            <LinearLayout
+                android:id="@+id/ocam_more_focus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:id="@+id/video_settings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Ocam.More.Label"
+                    android:text="@string/ocam_more_video" />
+
+                <LinearLayout style="@style/Ocam.More.Card">
+
+                    <LinearLayout
+                        android:id="@+id/save_video_as_preview_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/save_video_as_preview_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/save_video_as_preview_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_mirror_video" />
+
+                            <TextView
+                                android:id="@+id/save_video_as_preview_subtitle"
+                                style="@style/Ocam.More.Sub"
+                                android:text="@string/ocam_more_mirror_video_sub" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/save_video_as_preview_toggle"
+                            android:contentDescription="@string/ocam_more_mirror_video"
+                            style="@style/Ocam.More.Switch" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/storage_location_settings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Ocam.More.Label"
+                    android:text="@string/ocam_more_storage" />
+
+                <LinearLayout style="@style/Ocam.More.Card">
+
+                    <LinearLayout
+                        android:id="@+id/storage_location_setting"
+                        style="@style/Ocam.More.Row">
+
+                        <ImageView
+                            android:id="@+id/storage_location_icon"
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:importantForAccessibility="no" />
+
+                        <LinearLayout style="@style/Ocam.More.Texts">
+
+                            <TextView
+                                android:id="@+id/storage_location_title"
+                                style="@style/Ocam.More.Title"
+                                android:text="@string/ocam_more_folder" />
+
+                            <EditText
+                                android:id="@+id/storage_location_field"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="-12dp"
+                                android:layout_marginBottom="-12dp"
+                                android:background="@null"
+                                android:cursorVisible="false"
+                                android:focusable="false"
+                                android:hint="@string/ocam_more_folder"
+                                android:importantForAutofill="no"
+                                android:inputType="textNoSuggestions|textMultiLine"
+                                android:minHeight="48dp"
+                                android:paddingStart="0dp"
+                                android:paddingTop="14dp"
+                                android:paddingEnd="0dp"
+                                android:paddingBottom="14dp"
+                                android:textColor="@color/ocam_text_secondary"
+                                android:textSize="14sp" />
+
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/refresh_storage_location"
+                            style="@style/Widget.Material3.Button.IconButton"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="8dp"
+                            android:contentDescription="@string/ocam_more_folder_reset"
+                            app:icon="@drawable/refresh"
+                            app:iconTint="@color/ocam_text_secondary" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+    </androidx.core.widget.NestedScrollView>
+
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

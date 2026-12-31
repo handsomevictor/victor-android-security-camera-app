@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 我们自己画的图标：一个圆环加中间一个点，既是字母 O，也是镜头。玉色见 design/DESIGN.md。
+     文件名和上游的相同，所以会盖过上游的图标；上游的 mipmap-anydpi/ic_launcher.xml 不用改。
+     画在中间 66dp 的安全区里，各家桌面裁成圆的、方的都不会切到。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,54m-21,0a21,21 0,1 1,42 0a21,21 0,1 1,-42 0"
+        android:strokeColor="#8FE3C0"
+        android:strokeWidth="7" />
+    <path
+        android:fillColor="#8FE3C0"
+        android:pathData="M54,54m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+</vector>

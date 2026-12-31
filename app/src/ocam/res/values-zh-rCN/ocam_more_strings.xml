@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- “设置”页的文字。 -->
+<resources>
+    <string name="ocam_more_title">设置</string>
+    <string name="ocam_more_general">通用</string>
+    <string name="ocam_more_level">水平提示</string>
+    <string name="ocam_more_level_sub">手机端平或正对下方时，偶尔提示一下</string>
+    <string name="ocam_more_sounds">相机声音</string>
+    <string name="ocam_more_sounds_sub">快门声和其他提示音</string>
+    <string name="ocam_more_photo">照片</string>
+    <string name="ocam_more_zsl">零延迟快门</string>
+    <string name="ocam_more_zsl_sub">拍得更快，不等对焦。有的手机上不稳定。</string>
+    <string name="ocam_more_mirror_photo">照片按取景画面保存</string>
+    <string name="ocam_more_mirror_photo_sub">前置镜头的照片保持镜像，和屏幕上看到的一样</string>
+    <string name="ocam_more_quality">照片质量</string>
+    <string name="ocam_more_quality_sub">JPEG 质量，1 到 100</string>
+    <string name="ocam_more_highres">最高分辨率</string>
+    <string name="ocam_more_highres_sub">用相机给的最大尺寸。文件可能很大。</string>
+    <string name="ocam_more_focus">对焦和补光</string>
+    <string name="ocam_more_wait_focus">等对好焦再拍</string>
+    <string name="ocam_more_wait_focus_sub">按下快门后等对上焦再拍。慢一点，更清楚。</string>
+    <string name="ocam_more_focus_hold">点按对焦保持多久</string>
+    <string name="ocam_more_focus_hold_sub">过了这么久，回到自动对焦</string>
+    <string name="ocam_more_focus_always">一直</string>
+    <string name="ocam_more_seconds">%1$d 秒</string>
+    <string name="ocam_more_selfie_light">自拍补光</string>
+    <string name="ocam_more_selfie_light_sub">把画面四周变白，给脸补光</string>
+    <string name="ocam_more_selfie_light_rear">切到前置镜头后可用</string>
+    <string name="ocam_more_video">视频</string>
+    <string name="ocam_more_mirror_video">视频按取景画面保存</string>
+    <string name="ocam_more_mirror_video_sub">前置镜头的视频保持镜像，和屏幕上看到的一样</string>
+    <string name="ocam_more_storage">存储</string>
+    <string name="ocam_more_folder">保存到</string>
+    <string name="ocam_more_folder_reset">改回默认文件夹</string>
+</resources>

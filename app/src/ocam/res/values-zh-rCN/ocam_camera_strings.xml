@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 拍照界面的文字（F22）。英文在 values/，中文在 values-zh-rCN/，两边的名字要一样多。 -->
+<resources>
+    <string name="ocam_flash_off">闪光灯：关</string>
+    <string name="ocam_flash_on">闪光灯：开</string>
+    <string name="ocam_flash_auto">闪光灯：自动</string>
+    <string name="ocam_torch_off">补光灯：关</string>
+    <string name="ocam_torch_on">补光灯：开</string>
+    <string name="ocam_tools">工具</string>
+    <string name="ocam_tools_close">收起工具</string>
+    <string name="ocam_tool_exposure">曝光</string>
+    <string name="ocam_tool_timer">定时</string>
+    <string name="ocam_tool_aspect">画幅</string>
+    <string name="ocam_tool_grid">网格</string>
+    <string name="ocam_tool_location">位置</string>
+    <string name="ocam_tool_security">安全</string>
+    <string name="ocam_tool_settings">设置</string>
+    <string name="ocam_tool_quality">画质</string>
+    <string name="ocam_tool_sound">声音</string>
+    <string name="ocam_tool_steady">防抖</string>
+    <string name="ocam_off">关</string>
+    <string name="ocam_on">开</string>
+    <string name="ocam_seconds">%1$d 秒</string>
+    <string name="ocam_grid_golden">黄金</string>
+    <string name="ocam_location_off">不记</string>
+    <string name="ocam_location_on">记</string>
+    <string name="ocam_exposure_reset">曝光恢复默认</string>
+    <string name="ocam_zoom_dial">变焦</string>
+    <string name="ocam_zoom_chip">变焦 %1$s 倍</string>
+    <string name="ocam_unsupported">%1$s，这个相机不支持</string>
+    <string name="ocam_selected">%1$s，已选中</string>
+    <string name="ocam_tag_location_off">不记位置</string>
+    <string name="ocam_badge_working">正在保护</string>
+    <string name="ocam_badge_done">已保护</string>
+    <string name="ocam_badge_failed">未保护</string>
+    <string name="ocam_scan_hint">对准二维码或条形码</string>
+    <string name="ocam_scan_all">全部\n条码</string>
+</resources>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 拍照界面的文字（F22）。英文在 values/，中文在 values-zh-rCN/，两边的名字要一样多。 -->
+<resources>
+    <string name="ocam_flash_off">Flash off</string>
+    <string name="ocam_flash_on">Flash on</string>
+    <string name="ocam_flash_auto">Flash auto</string>
+    <string name="ocam_torch_off">Light off</string>
+    <string name="ocam_torch_on">Light on</string>
+    <string name="ocam_tools">Tools</string>
+    <string name="ocam_tools_close">Close tools</string>
+    <string name="ocam_tool_exposure">Exposure</string>
+    <string name="ocam_tool_timer">Timer</string>
+    <string name="ocam_tool_aspect">Ratio</string>
+    <string name="ocam_tool_grid">Grid</string>
+    <string name="ocam_tool_location">Location</string>
+    <string name="ocam_tool_security">Security</string>
+    <string name="ocam_tool_settings">Settings</string>
+    <string name="ocam_tool_quality">Quality</string>
+    <string name="ocam_tool_sound">Sound</string>
+    <string name="ocam_tool_steady">Steady</string>
+    <string name="ocam_off">Off</string>
+    <string name="ocam_on">On</string>
+    <string name="ocam_seconds">%1$d s</string>
+    <string name="ocam_grid_golden">Golden</string>
+    <string name="ocam_location_off">Don\'t record</string>
+    <string name="ocam_location_on">Record</string>
+    <string name="ocam_exposure_reset">Reset exposure</string>
+    <string name="ocam_zoom_dial">Zoom</string>
+    <string name="ocam_zoom_chip">Zoom %1$s×</string>
+    <string name="ocam_unsupported">%1$s, not available with this camera</string>
+    <string name="ocam_selected">%1$s, selected</string>
+    <string name="ocam_tag_location_off">No location</string>
+    <string name="ocam_badge_working">Protecting</string>
+    <string name="ocam_badge_done">Protected</string>
+    <string name="ocam_badge_failed">Not protected</string>
+    <string name="ocam_scan_hint">Point at a QR code or barcode</string>
+    <string name="ocam_scan_all">All\ncodes</string>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 图标的底色，盖过上游的白色。和列表页的深色底相同，见 design/DESIGN.md。 -->
+<resources>
+    <color name="ic_launcher_background">#0B0C0D</color>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 扫码时右边“全部条码”的底：平时是深色的圆，打开了是青色的 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <shape android:shape="oval"><solid android:color="@color/ocam_camera_jade"/></shape>
+    </item>
+    <item>
+        <shape android:shape="oval"><solid android:color="@color/ocam_camera_button"/></shape>
+    </item>
+</selector>

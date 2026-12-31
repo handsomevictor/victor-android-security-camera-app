@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只给模拟器测试用的清单。测试运行器会读这里的 listener：每一轮测试开始前先叫 app.ocam.TestSetup。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="androidx.test.runner.AndroidJUnitRunner">
+        <meta-data android:name="listener" android:value="app.ocam.TestSetup" />
+    </instrumentation>
+</manifest>
