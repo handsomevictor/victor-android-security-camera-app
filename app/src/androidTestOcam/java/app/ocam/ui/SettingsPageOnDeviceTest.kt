@@ -248,7 +248,9 @@ class SettingsPageOnDeviceTest {
                     item(security, "place").performClick()
                     security.finish()
                 }
-                until("回到“设置”页") { security.isDestroyed && page.hasWindowFocus() }
+                // 要等的是“回到了这一页”。原来还等“安全”页销毁完：系统是等前面的页面闲下来才去销毁后面的，没有显卡的模拟器上一直闲不下来，
+                // 等过 20 秒（GitHub 第五轮，Android 17）。销毁得晚不影响这里要查的东西
+                until("回到“设置”页", 40_000) { security.isFinishing && page.hasWindowFocus() }
                 onMain { for (n in Prefs.ITEMS) assertEquals("回来以后这一页里 $n", n in listOf("camera", "note"), on(page, n)) }
                 close(scenario, page)
             }

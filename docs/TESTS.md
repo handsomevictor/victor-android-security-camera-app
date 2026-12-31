@@ -902,3 +902,5 @@ CC 的建议：补齐到 4096 的倍数。8 项全开、自定义文字写满，
 | 上游 `UnreachableStorageRegressionTest.savedLastCapture_deletedWhileAFolderIsAway_isNotReplaced` | 17，只这一次 | 收尾时删一张照片，系统说 App 没有权限。本机和前几轮都没出过 | 没查。再出现就查是不是照片被系统重新登记以后不归我们了（`docs/LESSONS.md` 第 150 条那一类） |
 
 改完在本机模拟器上重跑了这四条：都通过。
+
+**GitHub 第五轮（提交 `25c20b4a`）：** 模拟器 8 格过了 7 格，Android 16 的 4 格全过。没过的一格是 Android 17 的 2/4，里面两条：上游的 `TouchDuringTabGlideRegressionTest.tappedMode_whenTheNextTouchIsCancelled…` 是表里登记过的（动画开着以后它在 GitHub 上也露出来了，不挡路）；`SettingsPageOnDeviceTest.settingsPage_startsWithTheLockBoxItems…` 等“回到设置页”等过了 20 秒，上一轮同一格是过的。这一条原来连“安全”页销毁完也一起等，那一步在没有显卡的模拟器上会拖很久，和要查的东西无关：改成只等回到这一页，最多 40 秒。
