@@ -73,6 +73,8 @@ class CameraScreenOnDeviceTest {
     private var rowsBefore: Set<String> = emptySet()
     private var startedS = 0L
     private val d = app.resources.displayMetrics.density
+    /** GitHub 上的模拟器没有显卡（.github/workflows/ocam-ci.yml 传进来的）：量帧间隔的那几条在那边放宽或跳过。 */
+    private val noGpu = InstrumentationRegistry.getArguments().getString("ocamNoGpu") == "true"
 
     @Before fun before() {
         saved = HashMap(stored.all)
@@ -580,6 +582,8 @@ class CameraScreenOnDeviceTest {
                     if (worstGap <= 36) throw e
                     stalls.add("有一帧隔了 $worstGap 毫秒，这时：${e.message?.take(160)}")
                     android.util.Log.w("ocam-test", "手势测试重录第 ${stalls.size} 次：${stalls.last()}")      // 最后过了也留个痕迹，事后查得到
+                    // GitHub 上的模拟器没有显卡，帧和帧之间隔一两百毫秒，这一条在那边量不了：跳过，不算没过。本机和手机上照样量
+                    if (stalls.size >= 6) org.junit.Assume.assumeFalse("没有显卡的模拟器上量不了：$stalls", noGpu)
                     if (stalls.size >= 6) throw AssertionError("模拟器一直在掉帧，录了 6 次都没过，这一条量不了（电脑上是不是有别的重活在跑）：$stalls", e)
                     tools(scenario, false)
                     SystemClock.sleep(2_000)
@@ -905,7 +909,7 @@ class CameraScreenOnDeviceTest {
                         return took
                     }
                     val first = tap(chips - 1)
-                    assertTrue("点一档变焦不该等相机：用了 $first 毫秒", first < 100)
+                    assertTrue("点一档变焦不该等相机：用了 $first 毫秒", first < (if (noGpu) 250 else 100))     // 没有显卡的模拟器上点一下本身就要一百多毫秒；等了相机的话至少 slow() 那么久
                     waitUntil(scenario, "倍数送到了相机，动画也停了", 20_000) { writes.isNotEmpty() && !Chrome.of(it)!!.moving }
                     SystemClock.sleep(1200)                             // 后台最后那一趟送完
                     assertTrue("慢相机不该被塞一串指令：送了 ${writes.size} 次 $writes", writes.size <= 6)
@@ -956,13 +960,13 @@ class CameraScreenOnDeviceTest {
             }
             val steps = ArrayList<(MainActivity) -> Float?>()
             steps.add { a -> val c = zoomRowCenter(a); x = c.first; y = c.second; send(a, MotionEvent.ACTION_DOWN) }
-            repeat(20) { steps.add { a -> x -= 2.5f * d; send(a, MotionEvent.ACTION_MOVE) } }    // 往左 50 dp：大的倍数过来（每 85 dp 是 e 倍，50 dp 是 1.8 倍）
+            repeat(20) { steps.add { a -> x -= 3.25f * d; send(a, MotionEvent.ACTION_MOVE) } }   // 往左 65 dp：大的倍数过来。每 85 dp 是 e 倍；开头有几 dp 不算（超过了才认定是拖），所以落在 1.8 到 2.15 倍
             repeat(8) { steps.add { a -> send(a, MotionEvent.ACTION_MOVE) } }                    // 停住，不甩
             steps.add { a -> send(a, MotionEvent.ACTION_UP) }
             val frames = play(scenario, steps)
             assertTrue("拖的时候刻度盘展开了：最多 $widest", widest > 0.9f)
             assertEquals("从按下到停稳，没有重新排版", frames.first().measures, frames.last().measures)
-            waitUntil(scenario, "倍数停在手指松开的地方（1.6 到 2.1 倍之间，不是 1、3、10）", 10_000) { zoomNow(it) in 1.6f..2.1f }
+            waitUntil(scenario, "倍数停在手指松开的地方（1.7 到 2.3 倍之间，不是 1、3、10）", 10_000) { zoomNow(it) in 1.7f..2.3f }
             val between = seen.filter { it > 1.05f && it < 1.75f }.distinct().size
             assertTrue("拖的过程中倍数是连续变的：1 到 1.75 之间见到了 $between 个不同的倍数（$seen）", between >= 4)
             waitUntil(scenario, "手指离开以后，刻度盘自己收回", 8_000) { Chrome.of(it)!!.dialShown == 0f && !Chrome.of(it)!!.moving }
@@ -1001,17 +1005,17 @@ class CameraScreenOnDeviceTest {
             }
             val steps = ArrayList<(MainActivity) -> Float?>()
             steps.add { a -> val c = zoomRowCenter(a); x = c.first; y = c.second; send(a, MotionEvent.ACTION_DOWN) }
-            repeat(20) { steps.add { a -> x -= 2.5f * d; send(a, MotionEvent.ACTION_MOVE) } }    // 往左 50 dp：1.8 倍
+            repeat(20) { steps.add { a -> x -= 3.25f * d; send(a, MotionEvent.ACTION_MOVE) } }   // 往左 65 dp：开头有几 dp 不算，落在 1.8 到 2.15 倍
             play(scenario, steps)
             assertTrue("拖的时候相机没动：$camera", camera.all { it < 1.05f })
-            assertTrue("画面跟着手指放大，到了 1.6 到 2.1 倍：$scale", scale.last() in 1.6f..2.1f)
+            assertTrue("画面跟着手指放大，到了 1.7 到 2.3 倍：$scale", scale.last() in 1.7f..2.3f)
             assertTrue("是一点一点放大的，不是跳过去的：$scale", scale.zipWithNext().all { (p, q) -> q >= p - 0.001f && q - p < 0.15f })
             scenario.onActivity { a ->
                 val v = a.previewView
                 val clip = v.clipBounds
                 assertTrue("放大的画面裁回原来的框：$clip", clip != null && Math.abs(clip.width() * v.scaleX - v.width) < 3f && Math.abs(clip.height() * v.scaleY - v.height) < 3f)
             }
-            waitUntil(scenario, "手指停住：相机真的变到 1.6 到 2.1 倍，画面的比例回到 1", 10_000) { zoomNow(it) in 1.6f..2.1f && Chrome.of(it)!!.previewScale == 1f && it.previewView.clipBounds == null }
+            waitUntil(scenario, "手指停住：相机真的变到 1.7 到 2.3 倍，画面的比例回到 1", 10_000) { zoomNow(it) in 1.7f..2.3f && Chrome.of(it)!!.previewScale == 1f && it.previewView.clipBounds == null }
             scenario.onActivity { a -> send(a, MotionEvent.ACTION_UP) }
             scenario.onActivity { it.findViewById<Chips>(R.id.ocam_zoom).getChildAt(0).performClick() }
             waitUntil(scenario, "点第一档回到最小的那一档，画面的比例还是 1", 10_000) { zoomNow(it) < 1.05f && !Chrome.of(it)!!.moving && Chrome.of(it)!!.previewScale == 1f }

@@ -309,7 +309,10 @@ class SignOnDeviceTest {
             assertEquals(what, second.fingerprint, vault("c", fresh = false).identity().fingerprint)        // 换过以后就稳定了
             ran++
         }
-        assertTrue("只考到 $ran 种，少了", ran >= 10)
+        // Android 17 以下没有第二把钥匙（Vault：钥匙库不支持 ML-DSA 的系统不做第二签名），和它有关的 5 种轮不到，剩下 7 种。
+        // GitHub 上 Android 14、16 的模拟器就是这样，原来一律要 10 种，在那边一直不过（2026-12-31）
+        val need = if (android.os.Build.VERSION.SDK_INT >= Vault.ML_DSA_SDK) 10 else 7
+        assertTrue("只考到 $ran 种，少了（这个系统上要 $need 种）", ran >= need)
         // 身份文件里是嵌套了二十万层的东西：解析它会把栈撑爆。也算坏了，重新生成、留下记号，不能每次打开都崩（第四轮验收发现的）
         run {
             val first = vault("c").identity()

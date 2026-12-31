@@ -889,3 +889,16 @@ CC 的建议：补齐到 4096 的倍数。8 项全开、自定义文字写满，
 **GitHub 上测哪些系统（2026-12-31 下午改的）：** Android 16 和 17。原来是 14 和 17；作者定了重点是新系统，14 不再专门测。14 上只在 GitHub 出现、没查原因的 3 条：`SignOnDeviceTest.keys_areMadeOnce_withBirthCertificates_andFallBackToSoftware`（只考到 7 种，要 10 种）、`SelfTestOnDeviceTest.leavingWhileRunning_stopsTheRun_andTheReopenedPageStillWorks`（该显示“正在停下…”时显示的是“再跑一次”）、`PagesOnDeviceTest.firstOpen_fromTheLockScreenOrAnotherApp_…`（30 秒超时）。
 
 **推送前的整套（提交 `3a88059b`）：** 上游的文件没动、红线脚本（含 `ci_baseline`）、模拟器上的界面 527 秒，都通过。单元测试第一遍有一条没过，和这次的改动无关：`CertsTest` 的“证书里不写名字”在证书的字节里找像文字的东西，随机的公钥和签名里碰巧连出了 6 个字母（大约每三十次一回）。测试改成先拿掉公钥、签名、序列号、钥匙指纹这几块随机的字节再找。
+
+**GitHub 第四轮（提交 `08462df5`，Android 16 和 17，12-31 下午）：** 凭证和上游的文件、编译和单元测试和 lint、验证网页都通过；模拟器 8 格里过了 2 格（Android 16 的 0/4、Android 17 的 2/4）。表里登记的上游测试已经不再挡路。剩下没过的和处理：
+
+| 没过的 | 在哪 | 原因 | 处理 |
+|---|---|---|---|
+| 上游 `BottomTabLayoutRegressionTest.draggingTheStrip_neverMovesItAgainstTheFinger` | 16、17 | 我们在 GitHub 上把系统动画关了；手指取消以后标签立刻跳回去，这条量的是“只有手指能动它” | GitHub 上和本机一样开着动画 |
+| `SignOnDeviceTest.keys_areMadeOnce…`（只考到 7 种） | 16（以前在 14） | Android 17 以下没有第二把钥匙，这是设计；和它有关的 5 种轮不到，测试却一律要 10 种 | 低于 Android 17 时要 7 种 |
+| `gestures_canBeReversedAndInterrupted…`（录了 6 次都在掉帧） | 16、17 | GitHub 的模拟器没有显卡，帧和帧隔一两百毫秒 | 没有显卡时跳过这一条，不算没过；本机和手机上照样量 |
+| `aSlowCamera_neverHoldsUpTheScreen`（点一下用了 136 毫秒，要 100 以内） | 16 | 同上，点一下本身就慢 | 没有显卡时放宽到 250 毫秒（等了相机的话至少 300） |
+| `inASlowZoomMode…`（画面只放大到 1.55 倍，要 1.6） | 17 | 我的测试写得太贴边：拖的头几 dp 不算，50 dp 实际只有 1.55 到 1.6 倍 | 两条拖刻度盘的测试都改成拖 65 dp，要 1.7 到 2.3 倍 |
+| 上游 `UnreachableStorageRegressionTest.savedLastCapture_deletedWhileAFolderIsAway_isNotReplaced` | 17，只这一次 | 收尾时删一张照片，系统说 App 没有权限。本机和前几轮都没出过 | 没查。再出现就查是不是照片被系统重新登记以后不归我们了（`docs/LESSONS.md` 第 150 条那一类） |
+
+改完在本机模拟器上重跑了这四条：都通过。

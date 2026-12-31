@@ -127,9 +127,9 @@ jobs:
           cores: 4
           ram-size: 4096M
           disk-size: 8G
-          disable-animations: true
+          disable-animations: false      # 和本机一样开着动画。关掉的话上游有一条测试不过：手指取消以后标签是立刻跳回去的，它量的是“只有手指能动它”
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          script: ./gradlew --no-daemon connectedOcamDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=4 -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }} || python3 tools/ci_baseline.py   # 没过的全是 tools/emu_baseline.json 里登记过的上游测试，才算过
+          script: ./gradlew --no-daemon connectedOcamDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=4 -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }} -Pandroid.testInstrumentationRunnerArguments.ocamNoGpu=true || python3 tools/ci_baseline.py   # 没过的全是 tools/emu_baseline.json 里登记过的上游测试，才算过
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
