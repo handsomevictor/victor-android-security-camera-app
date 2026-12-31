@@ -834,7 +834,9 @@ CC 的建议：补齐到 4096 的倍数。8 项全开、自定义文字写满，
 | 照片之间左右平移 | 新的 `PhotoViewerOnDeviceTest`：旁边那张提前备好；拖过一半时两张都不透明、不缩小，下一张在右边隔一页宽加 16 dp 的缝；松手停在第二张。破坏实验：换回上游的淡出，这条不过 | 过 |
 | 同上，上游自己的 4 组图库测试 | `PageSwipedBackToRegressionTest`、`PageDeletedUnderFingerRegressionTest`、`InAppGalleryRegressionTest`、`DoubleTapToPlayRegressionTest` | 第一版 `PageSwipedBackTo…` 不过（它要求翻回来以后旁边那页还留着，见 `docs/LESSONS.md` 第 146 条）；加了 `offscreenPageLimit = 1` 以后 7 条全过 |
 | 锁盒 7 项默认全关，放到“设置”页最上面 | `PagesOnDeviceTest`（默认值、点一下各自打开、落盘、重建；IMEI 那条加了“填上就自动打开”；第一次打开那条加了“填了名字，只有名字那一项打开”）和 `SettingsPageOnDeviceTest` 新的一条（标题下面第一组、是那一页最大的一组、7 项都关、各自能开、通到“安全”页、两页互相照着画、触摸范围和读屏名称） | 12 条全过。截图看过 |
-| 上游的文件 | `upstream.py hooks` | 见下面推送前那一行 |
+| 上游的文件 | `upstream.py hooks` | 接口 3 个，上游的文件除了接口行一行没动 |
+| 推送前的整套 | `uv run tools/test.py`，在 `88dbf341` 上 | 全部通过，1887 秒（被杀那一组 773 秒；处理和保存加界面 1103 秒） |
+| GitHub 上 PR #1 的检查 | 推送以后自动跑 | **没过**：第一项里的 gitleaks 报 3 处，都是认错的（一行普通代码、两个假测试密钥的 SHA-256），后面几项因此跳过。等作者定，见 `docs/PROGRESS.md`“等作者的”第 14 条 |
 
 没做的：别的开源相机换模式时怎么过渡，没有去查。
 
