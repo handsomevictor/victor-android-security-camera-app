@@ -656,7 +656,8 @@ class CameraScreenOnDeviceTest {
         launch().use { scenario ->
             mode(scenario, CameraMode.CAMERA)
             fun check(what: String, frames: List<Frame>, needMotion: Boolean = true) {
-                if (needMotion) assertTrue("$what：应该真的动了好几帧（${frames.size} 帧）", frames.count { it.shown > 0f && it.shown < 1f } >= 3)
+                // 这一句只是防“动画根本没播，下面那句白过”。GitHub 上的模拟器没有显卡，整段动画只画得出几帧，所以只要求看到过一帧走到一半的
+                if (needMotion) assertTrue("$what：应该看到动画走到一半的样子（${frames.size} 帧）", frames.any { it.shown > 0f && it.shown < 1f })
                 assertEquals("$what：${frames.size} 帧里根视图重新量了尺寸", frames.first().measures, frames.last().measures)
             }
             // 点右上角：打开、收起

@@ -236,6 +236,11 @@ tester 验收过：F3-1、F3-3 通过，另外发现的问题见 `docs/TESTS.md`
      2a9a1cfce8170a5bd47555de3cc416031147d69c:tools/vectors.json:generic-api-key:300
      ```
 
+17. **GitHub 上的模拟器要不要也看 `tools/emu_baseline.json`**（12-31）。表里登记的上游测试（存储写满 2 条、录像时离开 1 条）在 GitHub 的模拟器上和本机一样不过，表里又写明“GitHub 上的模拟器不看这张表”，所以 PR 会一直红，合并不了。CC 的建议：让 GitHub 也照这张表放过这几条（别的照样算失败），表本身的规矩不变。要作者同意才改。
+18. **API 34 上只在 GitHub 出现的 3 条**（见 `docs/TESTS.md` 第三轮）。要查清得在本机装一个 API 34 的系统镜像（约 1.5 GB，放 `.local/`，写进 `tools/toolchain.json`）。要作者同意才装。作者的手机是 Android 17，这 3 条不影响他自己用。
+19. **上游的 `BottomTabLayoutRegressionTest.draggingTheStrip_neverMovesItAgainstTheFinger`** 在 GitHub 的两种模拟器上都不过，本机过。还没对照原样的上游在 GitHub 上过不过；要对照得开一个只有上游代码的临时 PR。
+20. **`tools/emu.py up` 要不要多等一步**（`docs/LESSONS.md` 第 152 条）。它是护栏一类的脚本，要作者同意才改。
+
 ## 作者已经定了的（2026-12-25）
 
 - 包名用 `app.ocam`。ocam 只是内部代号，显示名改了它也不用跟着改。
