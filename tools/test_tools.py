@@ -24,6 +24,12 @@ from pathlib import Path
 from hypothesis import HealthCheck, given, settings, strategies as st
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def local_dir():                                       # 刚克隆下来的仓库没有 .local/（GitHub 上就是这样），临时文件夹建不出来
+    d = ROOT / ".local"
+    d.mkdir(exist_ok=True)
+    return d
 os.environ["CLAUDE_PROJECT_DIR"] = str(ROOT)
 sys.path.insert(0, str(ROOT / "tools"))
 spec = importlib.util.spec_from_file_location("guard", ROOT / (os.environ.get("OCAM_GUARD") or ".claude/hooks/guard.py"))
@@ -509,7 +515,7 @@ def emulator_is_ours():
     def fake_sub_run(cmd, *a, **kw):
         sent.append(" ".join(str(c) for c in cmd))
         return subprocess.CompletedProcess(cmd, 0, "", "")
-    tmp = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    tmp = Path(tempfile.mkdtemp(dir=local_dir()))
     names = ("adb", "alive", "listener", "exe", "tool", "run", "ask_server", "PID", "LOG", "LOCAL")
     old, old_kill, old_run, old_popen = {k: getattr(emu, k) for k in names}, os.kill, subprocess.run, subprocess.Popen
     emu.adb, emu.alive, emu.listener, emu.exe, emu.tool = fake_adb, lambda: None if world["pid"] in killed else world["pid"], lambda p: world["ports"].get(p, set()), lambda pid: world["exe"], lambda n: "/ours/" + n
@@ -568,7 +574,7 @@ def models_fetch():                                     # tools/models.py：内�
     @settings(max_examples=60, deadline=None)
     @given(st.binary(min_size=1, max_size=4000), st.sampled_from(["same", "flip", "short", "long", "missing"]), st.sampled_from(["none", "good", "stale", "twin"]), st.data())
     def one(body, served, before, data):
-        with tempfile.TemporaryDirectory(dir=ROOT / ".local") as t:
+        with tempfile.TemporaryDirectory(dir=local_dir()) as t:
             t = Path(t)
             wrong = {"same": body, "missing": None, "short": body[:-1], "long": body + b"x",
                      "flip": (lambda i: body[:i] + bytes([body[i] ^ 1 << data.draw(st.integers(0, 7))]) + body[i + 1:])(data.draw(st.integers(0, len(body) - 1)))}[served]
@@ -599,7 +605,7 @@ def models_fetch():                                     # tools/models.py：内�
                     except SystemExit as e:
                         assert e.code
     one()
-    with tempfile.TemporaryDirectory(dir=ROOT / ".local") as t:
+    with tempfile.TemporaryDirectory(dir=local_dir()) as t:
         t = Path(t)
         with contextlib.redirect_stdout(io.StringIO()):
             assert models.run("fetch", t / "no.json", t / "out") == 0 and not (t / "out").exists()          # 没有清单：什么都不做
