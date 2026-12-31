@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 恢复默认：一个逆时针的圈，开口处一个箭头。自己画的线条图标，和别的工具图标一个粗细 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#F5F5F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M4.5,12.5a7.5,7.5 0 1 0 2.4,-5.5"/>
+    <path android:strokeColor="#F5F5F3" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M6.9,3.2V7H10.7"/>
+</vector>

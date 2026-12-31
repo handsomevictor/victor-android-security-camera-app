@@ -25,6 +25,19 @@ class OptionRow @JvmOverloads constructor(context: Context, attrs: AttributeSet?
     private val d = resources.displayMetrics.density
     val chips = Chips(context).also { it.setWide(true) }
     val slider = Slider(context)
+    /** 滑杆右边的“恢复默认值”。现在就是默认值时它变淡、点不动；一直占着位置，出现消失都不重新排版。 */
+    val reset = android.widget.ImageView(context).apply {
+        setImageResource(R.drawable.ocam_ic_reset)
+        scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+        val pad = (13 * resources.displayMetrics.density).toInt()
+        setPadding(pad, pad, pad, pad)
+        isClickable = true; isFocusable = true
+        contentDescription = context.getString(R.string.ocam_exposure_reset)
+        val press = Press(this)
+        setOnTouchListener { _, e -> press.touch(e); false }
+        setOnClickListener { onReset?.invoke() }
+    }
+    var onReset: (() -> Unit)? = null
     private val name = label(R.color.ocam_camera_text)
     private val value = label(R.color.ocam_camera_jade).also { it.gravity = Gravity.CENTER_VERTICAL or Gravity.END; it.fontFeatureSettings = "tnum" }
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.ocam_camera_float_text) }
@@ -41,10 +54,11 @@ class OptionRow @JvmOverloads constructor(context: Context, attrs: AttributeSet?
         addView(chips, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL))
         slide.orientation = LinearLayout.HORIZONTAL
         slide.gravity = Gravity.CENTER_VERTICAL
-        slide.setPadding((18 * d).toInt(), 0, (18 * d).toInt(), 0)
+        slide.setPadding((18 * d).toInt(), 0, (4 * d).toInt(), 0)
         slide.addView(name, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
         slide.addView(slider, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).also { it.marginStart = (8 * d).toInt(); it.marginEnd = (4 * d).toInt() })
-        slide.addView(value, LinearLayout.LayoutParams((44 * d).toInt(), LayoutParams.MATCH_PARENT))
+        slide.addView(value, LinearLayout.LayoutParams((40 * d).toInt(), LayoutParams.MATCH_PARENT))
+        slide.addView(reset, LinearLayout.LayoutParams((48 * d).toInt(), LayoutParams.MATCH_PARENT))
         addView(slide, LayoutParams((318 * d).toInt(), LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL))
         showChips()
     }
@@ -59,8 +73,9 @@ class OptionRow @JvmOverloads constructor(context: Context, attrs: AttributeSet?
 
     fun showChips() { chips.visibility = View.VISIBLE; slide.visibility = View.GONE }
 
-    /** 滑杆：左边是名字，右边是现在的数。 */
-    fun showSlider(title: String, text: String) {
+    /** 滑杆：左边是名字，右边是现在的数和“恢复默认值”。[changed]：现在不是默认值。 */
+    fun showSlider(title: String, text: String, changed: Boolean) {
+        if (reset.isEnabled != changed) { reset.isEnabled = changed; reset.alpha = if (changed) 1f else 0.3f }
         chips.visibility = View.GONE; slide.visibility = View.VISIBLE
         if (name.text != title) name.text = title
         if (value.text != text) value.text = text

@@ -54,7 +54,10 @@ class WelcomeActivity : AppCompatActivity() {
         fun label() { button.text = getString(if (prefs.text("name").isBlank() && prefs.text("user").isBlank()) R.string.ocam_skip else R.string.ocam_continue) }
         for ((name, title) in listOf("name" to R.string.ocam_item_name, "user" to R.string.ocam_item_user)) {
             lateinit var row: ListPage.Row
-            row = who.nav(getString(title), filled(name)) { ask(name, getString(title)) { row.subtitle = filled(name); label() } }
+            row = who.nav(getString(title), filled(name)) {
+                // 在这里填了名字，就是要记进照片：把锁盒里的这一项打开（别的项默认都关着）
+                ask(name, getString(title)) { row.subtitle = filled(name); if (prefs.text(name).isNotBlank()) prefs.setItem(name, true); label() }
+            }
         }
         val key = page.group(getString(R.string.ocam_about_group_key))
         key.nav(getString(R.string.ocam_about_key), getString(R.string.ocam_about_key_sub)) { startActivity(Intent(this, KeysActivity::class.java)) }

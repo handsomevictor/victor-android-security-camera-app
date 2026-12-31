@@ -28,6 +28,8 @@
     <string name="ocam_stamp_off">Off</string>
     <string name="ocam_stamp_on">Sends a hash of each photo to a timestamp service. The photo is not sent</string>
     <string name="ocam_stamp_needs">Turn on the signature first</string>
+    <string name="ocam_more_security">More security settings</string>
+    <string name="ocam_more_security_sub">Signing, invisible watermark, timestamps, recovery key</string>
     <string name="ocam_group_box">Written into the lock box, readable only by you</string>
     <string name="ocam_item_name">Name</string>
     <string name="ocam_item_user">Username</string>

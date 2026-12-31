@@ -28,6 +28,8 @@
     <string name="ocam_stamp_off">关着</string>
     <string name="ocam_stamp_on">每张照片发一串哈希给时间戳机构，照片不发</string>
     <string name="ocam_stamp_needs">要先打开签名</string>
+    <string name="ocam_more_security">更多安全设置</string>
+    <string name="ocam_more_security_sub">签名、隐形水印、时间戳、恢复密钥</string>
     <string name="ocam_group_box">写进锁盒的信息，只有你能看</string>
     <string name="ocam_item_name">名字</string>
     <string name="ocam_item_user">用户名</string>

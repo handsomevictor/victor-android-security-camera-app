@@ -10,6 +10,7 @@ import app.grapheneos.camera.CapturedItem
 import app.grapheneos.camera.ITEM_TYPE_IMAGE
 import app.grapheneos.camera.capturer.ImageSaver
 import app.grapheneos.camera.ui.activities.CaptureActivity
+import app.grapheneos.camera.ui.activities.InAppGallery
 import app.grapheneos.camera.ui.activities.MainActivity
 import app.grapheneos.camera.ui.activities.SecureMainActivity
 import app.ocam.pipeline.Engine
@@ -18,6 +19,7 @@ import app.ocam.ui.Chrome
 import app.grapheneos.camera.BuildConfig
 import app.grapheneos.camera.ui.activities.MoreSettings
 import app.ocam.ui.MorePage
+import app.ocam.ui.PhotoSlide
 import app.ocam.ui.WelcomeActivity
 import java.util.Collections
 import java.util.WeakHashMap
@@ -106,11 +108,15 @@ object Hooks {
                 try {
                     if (a is MainActivity) Chrome.attach(a)
                     if (a is MoreSettings) MorePage.attach(a)
+                    if (a is InAppGallery) PhotoSlide.attach(a)
                 } catch (e: RuntimeException) { /* 样子接不上，相机照样能用 */ }
             }
             override fun onActivityDestroyed(a: Activity) { screens.remove(a) }
             override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) { if (a is MainActivity) { MorePage.back(a); timeStart(a) } }
+            override fun onActivityResumed(a: Activity) {
+                if (a is MainActivity) { MorePage.back(a); timeStart(a) }
+                if (a is MoreSettings) MorePage.resumed(a)
+            }
             override fun onActivityPaused(a: Activity) { if (a is MainActivity) { Busy.touching = false; Busy.recording = false } }      // 离开相机：手指抬没抬、录像停没停，都不用再让路
             override fun onActivityStopped(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, out: Bundle) {}

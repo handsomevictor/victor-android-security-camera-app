@@ -155,9 +155,9 @@ class PagesOnDeviceTest {
         ActivityScenario.launch(SecurityActivity::class.java).use { scenario ->
             val prefs = Prefs(app)
             scenario.onActivity { a ->
-                // 刚装上：保护三项和锁盒七项开着，每周检查开着；联网盖时间戳、可见水印关着
+                // 刚装上：保护三项开着，每周检查开着；锁盒七项都关着（一项一项单独开），联网盖时间戳、可见水印关着
                 for (id in listOf(R.id.ocam_row_sign, R.id.ocam_row_watermark, R.id.ocam_row_restore, R.id.ocam_row_weekly)) assertTrue(switchOf(row(a, id)).checked)
-                for (n in Prefs.ITEMS) assertTrue(n, switchOf(item(a, n)).checked)
+                for (n in Prefs.ITEMS) { assertFalse(n, switchOf(item(a, n)).checked); assertFalse(n, prefs.item(n)) }
                 assertFalse(switchOf(row(a, R.id.ocam_row_stamp)).checked)
                 assertEquals(0, a.findViewById<SegmentBar>(R.id.ocam_row_visible).selected)
                 assertTrue("两个要联网的都关着：写“现在完全不联网”", texts(row(a, R.id.ocam_row_stamp)).contains(a.getString(R.string.ocam_stamp_offline)))
@@ -209,14 +209,14 @@ class PagesOnDeviceTest {
                 a.findViewById<SegmentBar>(R.id.ocam_row_visible).getChildAt(2).performClick()
             }
             assertFalse(prefs.restore); assertFalse(prefs.weekly)
-            for (n in Prefs.ITEMS) assertFalse(n, prefs.item(n))
+            for (n in Prefs.ITEMS) assertTrue("点了一下，$n 开了", prefs.item(n))
             assertEquals("embed", prefs.visible)
             scenario.onActivity { a -> assertTrue(texts(a.findViewById(android.R.id.content)).contains(a.getString(R.string.ocam_visible_embed_sub))) }
             prefs.setText("name", "测试用的名字")
 
             // 落盘了：重启以后还在（F9-3）
             val file = onDisk()
-            for (want in listOf("name=\"restore\" value=\"false\"", "name=\"weekly\" value=\"false\"", "name=\"box_place\" value=\"false\"", "name=\"box_hwid\" value=\"false\"", "name=\"sign\" value=\"true\"", ">embed<", "测试用的名字"))
+            for (want in listOf("name=\"restore\" value=\"false\"", "name=\"weekly\" value=\"false\"", "name=\"box_place\" value=\"true\"", "name=\"box_hwid\" value=\"true\"", "name=\"sign\" value=\"true\"", ">embed<", "测试用的名字"))
                 assertTrue("磁盘上的设置里没有 $want", file.contains(want))
 
             // 页面重建（切换深浅色、转屏）：照设置画
@@ -224,7 +224,7 @@ class PagesOnDeviceTest {
             scenario.onActivity { a ->
                 assertFalse(switchOf(row(a, R.id.ocam_row_restore)).checked)
                 assertFalse(switchOf(row(a, R.id.ocam_row_weekly)).checked)
-                for (n in Prefs.ITEMS) assertFalse(n, switchOf(item(a, n)).checked)
+                for (n in Prefs.ITEMS) assertTrue(n, switchOf(item(a, n)).checked)
                 assertEquals(2, a.findViewById<SegmentBar>(R.id.ocam_row_visible).selected)
                 assertTrue("填过的名字显示在那一行", texts(item(a, "name")).contains("测试用的名字"))
                 assertEquals(emptyList<String>(), checkTargets("安全页", a))
@@ -298,6 +298,9 @@ class PagesOnDeviceTest {
             onMain { imei1.setText(sample); save.performClick() }
             until("改对了，窗口关了") { fields().isEmpty() }
             assertEquals(listOf(sample, "SN-1"), listOf(Prefs(app).text("imei1"), Prefs(app).text("serial")))
+            // 这一项默认关着。原来空着，现在填上了：它跟着打开（填了却没开、结果一张都没记上，是最容易踩的坑）
+            assertTrue("填上了，这一项跟着打开", Prefs(app).item("hwid"))
+            scenario.onActivity { a -> assertTrue("那一行的开关也跟着变", switchOf(item(a, "hwid")).checked) }
             // 不填也可以：清空以后能存
             scenario.onActivity { a -> all(item(a, "hwid")).drop(1).first { it.isClickable }.performClick() }      // 左边的字：点了填写（右边是开关）
             until("窗口又出现") { fields().size == 3 }
@@ -342,7 +345,7 @@ class PagesOnDeviceTest {
         }
         assertFalse(prefs.noticed)
 
-        // 点“开始使用”，第二页直接跳过
+        // 点“开始使用”，到第二页
         val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
         onMain { welcome.findViewById<View>(R.id.ocam_notice_start).performClick() }
         assertTrue(prefs.noticed)
@@ -350,9 +353,20 @@ class PagesOnDeviceTest {
         onMain {
             assertEquals("什么都没填，按钮是“跳过”", welcome.getString(R.string.ocam_skip), welcome.findViewById<TextView>(R.id.ocam_about_continue).text.toString())
             assertEquals(emptyList<String>(), checkTargets("第二页", welcome))
-            welcome.findViewById<View>(R.id.ocam_about_continue).performClick()
         }
-        val camera = (monitor.waitForActivityWithTimeout(20_000) ?: throw AssertionError("跳过以后没进相机")) as MainActivity
+        // 锁盒里的 7 项默认都关着。在这一页填了名字，就是要记进照片：“名字”那一项跟着打开，别的不动
+        for (n in Prefs.ITEMS) assertFalse(n, prefs.item(n))
+        onMain { all(welcome.findViewById(android.R.id.content)).first { it.isClickable && texts(it).contains(welcome.getString(R.string.ocam_item_name)) }.performClick() }
+        fun windows(): List<View> = android.view.inspector.WindowInspector.getGlobalWindowViews().flatMap(::all)
+        until("填名字的窗口出现") { windows().any { it is EditText && it.isShown } }
+        onMain {
+            windows().filterIsInstance<EditText>().first { it.isShown }.setText("测试用的名字")
+            windows().filterIsInstance<Button>().first { it.isShown && it.text.toString() == app.getString(R.string.ocam_save) }.performClick()
+        }
+        until("名字存下了，按钮变成“继续”") { prefs.text("name") == "测试用的名字" && welcome.findViewById<TextView>(R.id.ocam_about_continue).text.toString() == welcome.getString(R.string.ocam_continue) }
+        for (n in Prefs.ITEMS) assertEquals("只有名字那一项开了：$n", n == "name", prefs.item(n))
+        onMain { welcome.findViewById<View>(R.id.ocam_about_continue).performClick() }
+        val camera = (monitor.waitForActivityWithTimeout(20_000) ?: throw AssertionError("点了“继续”以后没进相机")) as MainActivity
         instrumentation.removeMonitor(monitor)
         opened.add(camera)
         assertTrue(prefs.welcomed)

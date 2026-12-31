@@ -47,6 +47,8 @@ private val zoomWorker = java.util.concurrent.Executors.newSingleThreadExecutor 
 private const val ZOOM_EVERY = 33L
 /** 设一次变焦超过这么多毫秒，就算“慢相机”。 */
 private const val ZOOM_SLOW = 60L
+/** 手指离开刻度盘以后，它再留这么多毫秒才收起。 */
+private const val DIAL_STAYS = 1500L
 
 /**
  * 拍照界面的样子和手势（F22、F25），照 design/DESIGN.md。上游的逻辑一行不重写：
@@ -64,6 +66,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private val tags: LinearLayout = a.findViewById(R.id.ocam_tags)
     private val float: View = a.findViewById(R.id.ocam_float)
     private val zoom: Chips = a.findViewById(R.id.ocam_zoom)
+    private val dial: ZoomDial = a.findViewById(R.id.ocam_zoom_dial)
     private val options: OptionRow = a.findViewById(R.id.ocam_options)
     private val bottom: View = a.findViewById(R.id.ocam_bottom)
     private val strip: View = a.findViewById(R.id.ocam_strip)
@@ -81,7 +84,14 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     private val open = Spring(0f) { applyOpen(it) }
     /** 变焦走的是倍数的对数：从 1 到 3 和从 3 到 9 看起来一样快。 */
     /** unit 是“差多少就算到了”：0.004 约等于倍数差 0.4%，眼睛看不出来。以前是 0.0005，弹簧的尾巴要拖好几秒，这几秒里一直在给相机发几乎一样的倍数。 */
-    private val zoomTo = Spring(0f, unit = 0.004f) { setZoom(exp(it)) }
+    private val zoomTo = Spring(0f, unit = 0.004f) { dial.at = it; setZoom(exp(inRange(it))) }
+    /** 变焦的刻度盘展开了多少：0 是几个档位，1 是整条尺子。 */
+    private val dialOpen = Spring(0f) { applyZoomRow() }
+    private var toolsOpen = 0f
+    private var dialBase = 0f
+    /** 手指正按在刻度盘上，或者两根手指正在缩放。 */
+    private var dialHeld = false
+    private val dialClose = Runnable { closeDial() }
     /**
      * 变焦的读和写都不在主线程上做。夜景这类模式用的是手机厂商的相机扩展，CameraX 每读一次变焦、每设一次倍数，
      * 都要先去问厂商的服务“变焦范围是多少”，一问就是几百毫秒。放在主线程上，拖一下变焦界面就卡好几秒（2026-12-31 真机上量到的）。
@@ -117,6 +127,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
 
     init {
         root.drag = this
+        dial.onStep = { step -> onZoom((zoomSegment + step).coerceIn(0, (stops.size - 1).coerceAtLeast(0))) }
         root.onTouchEnd = { refresh(); pace() }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         a.previewView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
@@ -139,6 +150,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         zoom.onPick = ::onZoom
         options.chips.onPick = ::onOption
         options.slider.onChange = { i -> setExposure(i); later() }
+        options.onReset = { options.reset.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); setExposure(0); later() }
 
         // 快门：手指碰到的那一帧就缩一点、震一下，松手才拍（点击还是上游的）
         val press = Press(a.captureButton)
@@ -244,9 +256,12 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         toolRow.visibility = if (c > 0f) View.VISIBLE else View.INVISIBLE
         toolRow.alpha = c
         toolRow.translationY = if (slide) dp(26f) * (1f - c) - over * travel * 0.5f else 0f      // 从下面来，回下面去
-        zoom.alpha = 1f - c
+        toolsOpen = c
+        if (c > 0f && dialOpen.target > 0f) dialOpen.go(0f)              // 工具排出来了：刻度盘收起
         zoom.translationY = if (slide) -dp(8f) * c else 0f
+        dial.translationY = zoom.translationY
         zoom.visibility = if (c < 1f) View.VISIBLE else View.INVISIBLE
+        applyZoomRow()
         options.visibility = if (c > 0f) View.VISIBLE else View.INVISIBLE
         options.alpha = c
         options.translationY = if (slide) dp(8f) * (1f - c) else 0f
@@ -254,11 +269,16 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         toolsButton.contentDescription = a.getString(if (c > 0.5f) R.string.ocam_tools_close else R.string.ocam_tools)
     }
 
-    /** 曝光也一样：只留最新的那一档，后台送。 */
+    /**
+     * 曝光也一样：只留最新的那一档，后台送。送到之前相机报的还是旧的那一档，界面先照刚要的这一档画（[exposureAsked]），
+     * 不然滑杆会在手指底下跳回去。相机报的追上了，或者换了相机，就不用它了。
+     */
+    private var exposureAsked: Int? = null
     private val exposureWant = java.util.concurrent.atomic.AtomicReference<Pair<androidx.camera.core.CameraControl, Int>?>(null)
 
     private fun setExposure(index: Int) {
         val control = cfg.camera?.cameraControl ?: return
+        exposureAsked = index
         if (exposureWant.getAndSet(control to index) != null) return
         zoomWorker.execute {
             val (c, i) = exposureWant.getAndSet(null) ?: return@execute
@@ -288,7 +308,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         val cam = cfg.camera
         if (cam !== camera) {                                            // 换了镜头或模式：相机是新的，变焦要重新盯
             zoomLive?.removeObserver(zoomWatch)
-            zoomLive = null; zoomSlow = false                             // zoomNow 先留着旧的：新相机的值几百毫秒后才到，这中间变焦的几档不该缩成一档
+            zoomLive = null; zoomSlow = false; exposureAsked = null                             // zoomNow 先留着旧的：新相机的值几百毫秒后才到，这中间变焦的几档不该缩成一档
             camera = cam
             app.ocam.Stall.note("camera ${if (cam == null) "gone" else "new"} mode ${cfg.currentMode}")
             if (cam != null) zoomWorker.execute {
@@ -297,6 +317,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
             }
         }
         val ex = cam?.cameraInfo?.exposureState
+        if (exposureAsked == ex?.exposureCompensationIndex) exposureAsked = null
         val z = zoomNow
         val spinner = a.settingsDialog.videoQualitySpinner
         val qualities = (0 until (spinner.adapter?.count ?: 0)).map { spinner.adapter.getItem(it).toString() }
@@ -307,7 +328,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
             flash = cfg.flashMode, flashOk = cfg.isFlashAvailable, torch = cfg.isTorchOn, wide = cfg.aspectRatio == AspectRatio.RATIO_16_9, grid = cfg.gridType,
             timer = a.timerDuration, location = cfg.requireLocation && prefs.item("place"), audio = cfg.includeAudio, eis = cfg.enableEIS, eisOk = cfg.isVideoMode && cfg.canApplyVideoStabilization(),
             quality = spinner.selectedItemPosition, qualities = qualities,
-            exposure = ex?.exposureCompensationIndex ?: 0, exposureLo = ex?.exposureCompensationRange?.lower ?: 0, exposureHi = ex?.exposureCompensationRange?.upper ?: 0,
+            exposure = exposureAsked ?: ex?.exposureCompensationIndex ?: 0, exposureLo = ex?.exposureCompensationRange?.lower ?: 0, exposureHi = ex?.exposureCompensationRange?.upper ?: 0,
             exposureStep = ex?.exposureCompensationStep?.toFloat() ?: 0f,
             zoom = z?.zoomRatio ?: 1f, zoomLo = z?.minZoomRatio ?: 1f, zoomHi = z?.maxZoomRatio ?: 1f,
             thumb = item?.uri, guarded = prefs.sign || prefs.watermark, scanAll = cfg.isQRMode && cfg.scanAllCodes,
@@ -317,7 +338,9 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
     /** 给测试看的：工具排开了多少（0 到 1，拉过头时略出界），是不是还在动。 */
     val shown: Float get() = open.value
     val opening: Boolean get() = open.target > 0.5f
-    val moving: Boolean get() = dragging || open.running || zoomTo.running
+    val moving: Boolean get() = dragging || open.running || zoomTo.running || dialOpen.running
+    /** 变焦的刻度盘展开了多少（测试看这个）。 */
+    val dialShown: Float get() = dialOpen.value
 
     private var fast = false
 
@@ -340,6 +363,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         last = s
         Busy.recording = s.recording
         if (was != null) {
+            if (s.mode != was.mode && dialOpen.target > 0f) dialOpen.go(0f)
             if (s.mode != was.mode) app.ocam.Stall.note("mode ${was.mode} -> ${s.mode}")
             if (s.mode != was.mode) { a.tabLayout.performHapticFeedback(HapticFeedbackConstants.SEGMENT_TICK); if (open.target > 0f) close() }     // 换模式：震一下，工具排收起
             if ((s.recording && !was.recording) || !canOpen(s)) if (open.target > 0f) close()
@@ -422,6 +446,8 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
             if (s.zoomHi >= 10f) add(10f)
         }
         stops = next
+        dial.range(s.zoomLo, s.zoomHi)
+        if (!dialHeld && !zoomTo.running) dial.at = ln(s.zoom)          // 别处改了倍数（换模式、换镜头）：刻度盘跟上
         val at = next.indexOfLast { s.zoom >= it - 0.005f }.coerceAtLeast(0)
         fun number(v: Float): String {
             val r = (v * 10).roundToInt() / 10f
@@ -434,6 +460,78 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         // 变焦过 1×、3×、10× 时轻轻震一下，和画面在同一帧
         if (zoomSegment != -1 && at != zoomSegment && (root.touching || zoomTo.running)) zoom.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
         zoomSegment = at
+    }
+
+    // ---------- 变焦的刻度盘 ----------
+
+    /** 几个档位和刻度盘是同一个位置上的两个样子：一个淡出，另一个淡入。只改透明度，不排版。 */
+    private fun applyZoomRow() {
+        val k = dialOpen.value.coerceIn(0f, 1f)
+        zoom.alpha = (1f - toolsOpen) * (1f - k)
+        dial.pill = zoom.width.toFloat()
+        dial.open = k * (1f - toolsOpen)
+        val wide = k > 0.5f
+        zoom.importantForAccessibility = if (wide) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        dial.importantForAccessibility = if (wide) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** 倍数的对数，夹在这台相机做得到的范围里。范围还不知道时原样返回。 */
+    private fun inRange(v: Float): Float = if (dial.hi > dial.lo) v.coerceIn(dial.lo, dial.hi) else v
+
+    /** 手指按上去：正在滑就从它现在的地方接住，展开刻度盘。 */
+    private fun holdDial() {
+        root.removeCallbacks(dialClose)
+        dialHeld = true
+        val from = if (zoomTo.running) zoomTo.value else ln(last?.zoom ?: 1f)
+        zoomTo.set(from)
+        dial.at = from
+        dialBase = from
+        if (dialOpen.target != 1f) dialOpen.go(1f)
+    }
+
+    /** 手指离开以后过一会儿收起。还在滑、手指又按上来了，就再等。 */
+    private fun closeDial() {
+        root.removeCallbacks(dialClose)
+        if (dialHeld || zoomTo.running) { root.postDelayed(dialClose, 300); return }
+        if (dialOpen.target != 0f) dialOpen.go(0f)
+    }
+
+    private val zoomDrag = object : ZoomDial.Drag {
+        override fun begin() = holdDial()
+
+        override fun move(dx: Float) {
+            // 尺子跟着手指走：往左拖，大的倍数过来。拉过头有橡皮筋，倍数本身不超出范围（见 zoomTo）
+            val want = dialBase - dx / dial.pxPerLn
+            val over = if (dial.hi > dial.lo) want - want.coerceIn(dial.lo, dial.hi) else 0f
+            zoomTo.set(if (over == 0f) want else want - over + Motion.rubber(over * dial.pxPerLn, dial.width.toFloat()) / dial.pxPerLn)
+        }
+
+        override fun end(velocityX: Float) {
+            dialHeld = false
+            val v = -velocityX / dial.pxPerLn                              // 每秒走多少（倍数的对数）
+            var to = inRange(Motion.project(zoomTo.value, v))
+            // 离 1×、3×、10× 不到 10 dp：吸过去
+            stops.map { ln(it) }.minByOrNull { abs(it - to) }?.let { if (abs(it - to) * dial.pxPerLn < dp(10f)) to = it }
+            zoomTo.go(to, v)                                                // 不用回弹的那一组：画面放过头再缩回来不好看
+            root.postDelayed(dialClose, DIAL_STAYS)
+        }
+    }
+
+    private val zoomPinch = object : CameraRoot.Pinch {
+        override fun canStart(x: Float, y: Float): Boolean {
+            val r = Rect(0, 0, a.previewView.width, a.previewView.height)
+            root.offsetDescendantRectToMyCoords(a.previewView, r)
+            return cfg.camera != null && r.contains(x.toInt(), y.toInt())
+        }
+        override fun begin() = holdDial()
+        override fun scale(factor: Float) { if (factor > 0f) zoomTo.set(inRange(zoomTo.value + ln(factor))) }
+        override fun end() { dialHeld = false; root.postDelayed(dialClose, DIAL_STAYS) }
+    }
+
+    init {                                                              // 放在这两个对象后面：上面那个 init 跑的时候它们还没建好
+        root.pinch = zoomPinch
+        zoom.drag = zoomDrag
+        dial.drag = zoomDrag
     }
 
     private fun onZoom(i: Int) {
@@ -481,7 +579,7 @@ class Chrome private constructor(private val a: MainActivity) : CameraRoot.Drag 
         val on = a.getString(R.string.ocam_on)
         fun pick(labels: List<String>, selected: Int) { options.showChips(); options.chips.set(labels.map { Chips.Item(it) }, selected) }
         when (current(s)) {
-            EXPOSURE -> { options.slider.set(s.exposureLo, s.exposureHi, s.exposure); options.showSlider(a.getString(R.string.ocam_tool_exposure), exposureText(s)) }
+            EXPOSURE -> { options.slider.set(s.exposureLo, s.exposureHi, s.exposure); options.showSlider(a.getString(R.string.ocam_tool_exposure), exposureText(s), s.exposure != 0) }
             TIMER -> pick(timerChoices.map { if (it == 0) off else a.getString(R.string.ocam_seconds, it) }, timerChoices.indexOf(s.timer))
             ASPECT -> pick(listOf("4:3", "16:9"), if (s.wide) 1 else 0)
             GRID -> pick(listOf(off, "3×3", "4×4", a.getString(R.string.ocam_grid_golden)), s.grid.ordinal)

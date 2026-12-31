@@ -59,6 +59,13 @@
                 android:textSize="32sp"
                 android:textStyle="bold" />
 
+            <!-- 最上面、最大的一组：写进锁盒的信息，一项一个开关，默认都关。app.ocam.ui.MorePage 往这里放 -->
+            <LinearLayout
+                android:id="@+id/ocam_more_seal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
             <LinearLayout
                 android:id="@+id/general_settings"
                 android:layout_width="match_parent"

@@ -823,6 +823,21 @@ CC 的建议：补齐到 4096 的倍数。8 项全开、自定义文字写满，
 
 为这些加的测试：`CameraScreenOnDeviceTest#aSlowCamera_neverHoldsUpTheScreen`（模拟器）：把相机包一层，读变焦、设变焦各要 300 毫秒，查刷新界面、点预设都不等它（100 毫秒以内），慢相机上点一档只送一次，没有一次是在主线程上做的。把旧的写法放回去，它红（“最慢一次 317 毫秒”）。
 
+### 作者上手机以后提的几件（2026-12-31，都在自己的模拟器上）
+
+| 改了什么 | 怎么测的 | 结果 |
+|---|---|---|
+| 变焦的刻度盘 | `CameraScreenOnDeviceTest#draggingAcrossTheZoomRow_opensTheDial_andZoomsContinuously_withoutRelayout`：在几档上往左拖 100 dp，刻度盘展开；1 到 1.75 倍之间见到 4 个以上不同的倍数；停在 1.6 到 2.1 倍之间；从按下到停稳根视图没有重新排版；手指离开以后自己收回，选中的那一档写着实际倍数；再点第一档照样回去 | 过。截图看过：尺子、数字、玉色的线都对 |
+| 双指缩放归我们（不在主线程上碰相机） | `#pinchingOnThePreview_zooms_andShowsTheDial`：两指从 200 dp 张到 400 dp，倍数变大，刻度盘出来再收回 | 过 |
+| 慢相机 | `#aSlowCamera_neverHoldsUpTheScreen` 重跑 | 过 |
+| 曝光的“恢复默认” | `#photoTools_exposureTimerAspectGridLocation_takeEffect` 加了一段：默认值时按钮点不动；拖到头滑杆就在头上（不等相机）；点一下回到 0，滑杆、标签都跟着 | 过。截图看过 |
+| 照片之间左右平移 | 新的 `PhotoViewerOnDeviceTest`：旁边那张提前备好；拖过一半时两张都不透明、不缩小，下一张在右边隔一页宽加 16 dp 的缝；松手停在第二张。破坏实验：换回上游的淡出，这条不过 | 过 |
+| 同上，上游自己的 4 组图库测试 | `PageSwipedBackToRegressionTest`、`PageDeletedUnderFingerRegressionTest`、`InAppGalleryRegressionTest`、`DoubleTapToPlayRegressionTest` | 第一版 `PageSwipedBackTo…` 不过（它要求翻回来以后旁边那页还留着，见 `docs/LESSONS.md` 第 146 条）；加了 `offscreenPageLimit = 1` 以后 7 条全过 |
+| 锁盒 7 项默认全关，放到“设置”页最上面 | `PagesOnDeviceTest`（默认值、点一下各自打开、落盘、重建；IMEI 那条加了“填上就自动打开”；第一次打开那条加了“填了名字，只有名字那一项打开”）和 `SettingsPageOnDeviceTest` 新的一条（标题下面第一组、是那一页最大的一组、7 项都关、各自能开、通到“安全”页、两页互相照着画、触摸范围和读屏名称） | 12 条全过。截图看过 |
+| 上游的文件 | `upstream.py hooks` | 见下面推送前那一行 |
+
+没做的：别的开源相机换模式时怎么过渡，没有去查。
+
 ## 没测的
 
 - 第 2 步在手机上跑自检：等作者同意用一次手机，见 `docs/DEVICE_CHECKLIST.md`。

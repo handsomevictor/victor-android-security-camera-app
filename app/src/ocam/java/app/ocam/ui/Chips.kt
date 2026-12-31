@@ -8,6 +8,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -21,6 +22,12 @@ class Chips @JvmOverloads constructor(context: Context, attrs: AttributeSet? = n
     class Item(val label: String, val description: String = label)
 
     var onPick: ((Int) -> Unit)? = null
+    /** 在这一排上左右拖（变焦用）：超过 8 dp 而且横着多，这次触摸就归它，里面的格子不算点了。 */
+    var drag: ZoomDial.Drag? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var dragging = false
+    private var tracker: VelocityTracker? = null
     var selected = -1
         private set
     private val d = resources.displayMetrics.density
@@ -52,6 +59,44 @@ class Chips @JvmOverloads constructor(context: Context, attrs: AttributeSet? = n
     fun select(i: Int) {
         selected = i
         for (k in 0 until childCount) (getChildAt(k) as Chip).mark(k == i)
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        val drag = drag ?: return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x; downY = ev.y; dragging = false
+                tracker?.recycle()
+                tracker = VelocityTracker.obtain().also { it.addMovement(ev) }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                tracker?.addMovement(ev)
+                val dx = ev.x - downX
+                if (!dragging && kotlin.math.abs(dx) > 8 * d && kotlin.math.abs(dx) > kotlin.math.abs(ev.y - downY)) {
+                    dragging = true
+                    downX = ev.x                                         // 从这里算起：不然一开始就跳 8 dp
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    drag.begin()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { tracker?.recycle(); tracker = null }
+        }
+        return dragging
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (!dragging) return super.onTouchEvent(ev)
+        tracker?.addMovement(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_MOVE -> drag?.move(ev.x - downX)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                val v = tracker?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+                tracker?.recycle(); tracker = null
+                drag?.end(if (ev.actionMasked == MotionEvent.ACTION_CANCEL) 0f else v)
+            }
+        }
+        return true
     }
 
     override fun onDraw(canvas: Canvas) {

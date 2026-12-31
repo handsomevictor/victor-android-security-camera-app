@@ -17,6 +17,7 @@ import androidx.test.rule.GrantPermissionRule
 import app.grapheneos.camera.R
 import app.grapheneos.camera.ScreenAwakeRule
 import app.grapheneos.camera.ui.activities.MainActivity
+import app.ocam.Prefs
 import app.grapheneos.camera.ui.activities.MoreSettings
 import app.grapheneos.camera.waitUntil
 import app.ocam.NoMainThreadWork
@@ -204,6 +205,57 @@ class SettingsPageOnDeviceTest {
                 }
                 waitUntil(scenario, "换回后置", 20_000) { it.camConfig.lensFacing == CameraSelector.LENS_FACING_BACK && it.camConfig.camera != null }
             }
+        }
+    }
+
+    /**
+     * “设置”页最上面的一组是写进锁盒的信息（作者 2026-12-30 定的）：7 项各一个开关，刚装上都关着，一项一项单独开；
+     * 底下一行通到“安全”页。两页是同一份设置：在哪一页改，另一页都照着画。
+     */
+    @Test fun settingsPage_startsWithTheLockBoxItems_allOff_eachSwitchableOnItsOwn() {
+        val app = instrumentation.targetContext.applicationContext
+        val stored = app.getSharedPreferences(Prefs.FILE, android.content.Context.MODE_PRIVATE)
+        val saved = HashMap(stored.all)
+        assertTrue(stored.edit().clear().putBoolean("notice_${Prefs.NOTICE}", true).putBoolean("welcomed", true).commit())      // 像刚装上、须知点过了一样
+        fun item(a: Activity, name: String): View = all(a.findViewById(android.R.id.content)).first { it.id == R.id.ocam_row_item && it.tag == name }
+        fun on(a: Activity, name: String): Boolean = all(item(a, name)).filterIsInstance<SwitchView>().single().checked
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                ready(scenario)
+                val page = openSettings(scenario)
+                onMain {
+                    val column = page.findViewById<ViewGroup>(R.id.root_view)
+                    assertEquals("标题下面第一组就是它", R.id.ocam_more_seal, column.getChildAt(1).id)
+                    val seal = page.findViewById<ViewGroup>(R.id.ocam_more_seal)
+                    assertTrue("它是这一页最大的一组", children(column).filter { it !== seal && it.isShown }.all { it.height <= seal.height })
+                    assertEquals("7 项都在", Prefs.ITEMS, all(seal).filter { it.id == R.id.ocam_row_item }.map { it.tag })
+                    for (n in Prefs.ITEMS) { assertFalse("刚装上，$n 关着", on(page, n)); assertFalse(n, Prefs(app).item(n)) }
+                    assertEquals("这一页上能点的东西都够大、有名字、字没截断", emptyList<String>(), problems(page))
+                    item(page, "place").performClick()                                   // 整行就是开关
+                    all(item(page, "note")).filterIsInstance<SwitchView>().single().let { (it.parent as View).performClick() }      // 手填的：点右边才是开关
+                }
+                for (n in Prefs.ITEMS) assertEquals("只开了点的那两项：$n", n in listOf("place", "note"), Prefs(app).item(n))
+                // 底下一行通到“安全”页：那里照着画；在那里改了，回来这一页也照着画
+                val monitor = instrumentation.addMonitor(SecurityActivity::class.java.name, null, false)
+                val security = try {
+                    onMain { page.findViewById<View>(R.id.ocam_row_more_security).performClick() }
+                    monitor.waitForActivityWithTimeout(20_000) ?: throw AssertionError("“安全”页没出来")
+                } finally { instrumentation.removeMonitor(monitor) }
+                instrumentation.waitForIdleSync()
+                onMain {
+                    for (n in Prefs.ITEMS) assertEquals("“安全”页里 $n", n in listOf("place", "note"), on(security, n))
+                    item(security, "camera").performClick()
+                    item(security, "place").performClick()
+                    security.finish()
+                }
+                until("回到“设置”页") { security.isDestroyed && page.hasWindowFocus() }
+                onMain { for (n in Prefs.ITEMS) assertEquals("回来以后这一页里 $n", n in listOf("camera", "note"), on(page, n)) }
+                close(scenario, page)
+            }
+        } finally {
+            val e = stored.edit().clear()
+            for ((k, v) in saved) when (v) { is Boolean -> e.putBoolean(k, v); is String -> e.putString(k, v); is Int -> e.putInt(k, v); is Long -> e.putLong(k, v); is Float -> e.putFloat(k, v) }
+            assertTrue(e.commit())
         }
     }
 }

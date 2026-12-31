@@ -1,5 +1,6 @@
 package app.ocam.ui
 
+import android.content.Intent
 import android.widget.LinearLayout
 import androidx.camera.core.CameraSelector
 import app.grapheneos.camera.R
@@ -21,8 +22,24 @@ object MorePage {
 
     private fun binding(a: MainActivity) = listOf<Any>(a.camConfig.waitForFocusLock, a.camConfig.enableZsl, a.camConfig.selectHighestResolution)
 
+    private var seal: WeakReference<BoxRows>? = null
+
+    /** 最上面的一组：写进锁盒的信息（一项一个开关，默认都关），底下一行通到“安全”页。不靠相机，哪里打开“设置”都有。 */
+    private fun seal(a: MoreSettings) {
+        val box = a.findViewById<LinearLayout?>(R.id.ocam_more_seal) ?: return
+        if (box.childCount > 0) return
+        val group = ListPage(a, "", install = false).group(a.getString(R.string.ocam_group_box), into = box)
+        seal = WeakReference(BoxRows.add(a, group))
+        group.nav(a.getString(R.string.ocam_more_security), a.getString(R.string.ocam_more_security_sub)) { a.startActivity(Intent(a, SecurityActivity::class.java)) }
+            .view.id = R.id.ocam_row_more_security
+    }
+
+    /** 回到“设置”页时叫：在“安全”页改过的开关，这里照着画。 */
+    fun resumed(a: MoreSettings) { if (a.findViewById<LinearLayout?>(R.id.ocam_more_seal)?.childCount ?: 0 > 0) seal?.get()?.sync() }
+
     /** “设置”页建好以后叫一次。 */
     fun attach(a: MoreSettings) {
+        seal(a)
         val box = a.findViewById<LinearLayout?>(R.id.ocam_more_focus) ?: return
         val cam = camera?.get()?.takeUnless { it.isDestroyed || it.isFinishing } ?: return
         if (box.childCount > 0) return

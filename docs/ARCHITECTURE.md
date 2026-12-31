@@ -53,12 +53,14 @@ app/src/ocam/
 │   ├── Stall.kt              试用版里的探针：主线程卡住 32 毫秒以上就记下它在干什么，写进 files/reports/stall.txt（docs/LESSONS.md 第 141 条）
 │   └── ui/
 │       ├── Chrome.kt         拍照界面的样子和手势：读上游的状态来画，改设置就去拨上游面板里的控件
-│       ├── CameraRoot.kt、Motion.kt、ToolRow.kt、Chips.kt、OptionRow.kt、ThumbBadge.kt、Still.kt、PreviewMask.kt、ScanFrame.kt、Veil.kt  拍照界面的零件（Veil：换模式时盖在画面上的模糊图）
+│       ├── CameraRoot.kt、Motion.kt、ToolRow.kt、Chips.kt、OptionRow.kt、ThumbBadge.kt、Still.kt、PreviewMask.kt、ScanFrame.kt、Veil.kt、ZoomDial.kt  拍照界面的零件（Veil：换模式时盖在画面上的模糊图；ZoomDial：变焦的刻度盘）
 │       ├── ListPage.kt       列表页的搭法：卡片、行、开关、三选一
 │       ├── SecurityActivity.kt  “安全”页
 │       ├── WelcomeActivity.kt   第一次打开：用户须知、关于你
 │       ├── KeysActivity.kt   钥匙页：指纹、恢复密钥
-│       ├── MorePage.kt       “设置”页里我们加的那一组（页面本身是上游的 MoreSettings）
+│       ├── MorePage.kt       “设置”页里我们加的两组（页面本身是上游的 MoreSettings）：最上面是写进锁盒的信息，下面是对焦那一组
+│       ├── BoxRows.kt        写进锁盒的 7 个开关和填写的窗口；“设置”页和“安全”页共用
+│       ├── PhotoSlide.kt     看照片时一张换到下一张：左右平移（换掉上游的淡出）
 │       ├── SelfTest.kt       自检的逻辑，不依赖安卓，电脑上能测
 │       └── SelfTestActivity.kt  自检页
 ├── baselineProfiles/         App 一打开就要用的类和方法的清单，打包时编进安装包，第一次打开就快（`tools/baseline.py` 导出的，不手写）

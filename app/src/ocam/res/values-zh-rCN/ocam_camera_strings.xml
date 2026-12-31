@@ -24,6 +24,8 @@
     <string name="ocam_grid_golden">黄金</string>
     <string name="ocam_location_off">不记</string>
     <string name="ocam_location_on">记</string>
+    <string name="ocam_exposure_reset">曝光恢复默认</string>
+    <string name="ocam_zoom_dial">变焦</string>
     <string name="ocam_zoom_chip">变焦 %1$s 倍</string>
     <string name="ocam_unsupported">%1$s，这个相机不支持</string>
     <string name="ocam_selected">%1$s，已选中</string>

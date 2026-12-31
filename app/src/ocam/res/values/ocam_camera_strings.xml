@@ -24,6 +24,8 @@
     <string name="ocam_grid_golden">Golden</string>
     <string name="ocam_location_off">Don\'t record</string>
     <string name="ocam_location_on">Record</string>
+    <string name="ocam_exposure_reset">Reset exposure</string>
+    <string name="ocam_zoom_dial">Zoom</string>
     <string name="ocam_zoom_chip">Zoom %1$s×</string>
     <string name="ocam_unsupported">%1$s, not available with this camera</string>
     <string name="ocam_selected">%1$s, selected</string>

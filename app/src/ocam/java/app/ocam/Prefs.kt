@@ -56,10 +56,13 @@ class Prefs(context: Context) {
         get() = p.getBoolean("welcomed", false)
         set(v) = p.edit().putBoolean("welcomed", v).apply()
 
-    /** 写进锁盒的 7 项各一个开关（origin 不能关）。默认都开。 */
+    /**
+     * 写进锁盒的 7 项各一个开关（origin 不能关）。默认都关，要记哪一项就单独开哪一项（作者 2026-12-30 定的）。
+     * 签名和隐形水印不在这里面，它们默认开着。
+     */
     fun item(name: String): Boolean {
         require(name in ITEMS) { "锁盒里没有这个开关" }
-        return p.getBoolean("box_$name", true)
+        return p.getBoolean("box_$name", false)
     }
 
     fun setItem(name: String, on: Boolean) {

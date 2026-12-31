@@ -14,6 +14,7 @@
     <item name="ocam_row_selftest" type="id"/>
     <item name="ocam_row_time" type="id"/>
     <item name="ocam_row_item" type="id"/>
+    <item name="ocam_row_more_security" type="id"/>
     <item name="ocam_notice_start" type="id"/>
     <item name="ocam_about_skip" type="id"/>
     <item name="ocam_about_continue" type="id"/>

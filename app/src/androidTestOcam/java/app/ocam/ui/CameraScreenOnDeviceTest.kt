@@ -264,6 +264,29 @@ class CameraScreenOnDeviceTest {
             waitUntil(scenario, "曝光回到 0") { it.camConfig.camera!!.cameraInfo.exposureState.exposureCompensationIndex == 0 }
             scenario.onActivity { Chrome.of(it)!!.refresh() }
             scenario.onActivity { a -> assertTrue("曝光回到 0，标签消失：${tagTexts(a)}", tagTexts(a).isEmpty()) }
+            // “恢复默认值”的按钮（作者 2026-12-31 要的）：是默认值时点不动；改过以后点一下回到 0，滑杆也跟着回去
+            scenario.onActivity { a ->
+                val row = a.findViewById<OptionRow>(R.id.ocam_options)
+                assertTrue("恢复默认值的按钮在滑杆旁边", row.reset.isShown)
+                assertFalse("现在就是默认值：按钮点不动", row.reset.isEnabled)
+                dragSlider(row.slider, 1f)
+                assertEquals("手指拖到头，滑杆就在头上，不等相机", row.slider.max, row.slider.value)
+            }
+            waitUntil(scenario, "曝光又调到 $hi") { it.camConfig.camera!!.cameraInfo.exposureState.exposureCompensationIndex == hi }
+            scenario.onActivity { Chrome.of(it)!!.refresh() }
+            scenario.onActivity { a ->
+                val row = a.findViewById<OptionRow>(R.id.ocam_options)
+                assertTrue("改过了：按钮能点", row.reset.isEnabled)
+                row.reset.performClick()
+            }
+            waitUntil(scenario, "点了恢复默认值，曝光回到 0") { it.camConfig.camera!!.cameraInfo.exposureState.exposureCompensationIndex == 0 }
+            scenario.onActivity { Chrome.of(it)!!.refresh() }
+            scenario.onActivity { a ->
+                val row = a.findViewById<OptionRow>(R.id.ocam_options)
+                assertEquals("滑杆回到 0", 0, row.slider.value)
+                assertFalse("又是默认值了：按钮点不动", row.reset.isEnabled)
+                assertTrue("标签消失：${tagTexts(a)}", tagTexts(a).isEmpty())
+            }
         }
     }
 
@@ -805,6 +828,92 @@ class CameraScreenOnDeviceTest {
                 assertEquals("我们的界面读变焦、设变焦，没有一次是在主线程上做的", 0, onMain.get())
                 assertTrue("每台相机只读一次变焦，读了 ${reads.get()} 次", reads.get() <= 2)
             } finally { scenario.onActivity { it.camConfig.camera = real } }
+        }
+    }
+
+    /** 变焦那一排的正中间，在根视图里的位置。 */
+    private fun zoomRowCenter(a: MainActivity): Pair<Float, Float> {
+        val row = a.findViewById<View>(R.id.ocam_zoom)
+        val p = IntArray(2); row.getLocationInWindow(p)
+        val r = IntArray(2); a.findViewById<View>(R.id.root).getLocationInWindow(r)
+        return (p[0] - r[0] + row.width / 2f) to (p[1] - r[1] + row.height / 2f)
+    }
+
+    private fun zoomNow(a: MainActivity): Float = a.camConfig.camera!!.cameraInfo.zoomState.value!!.zoomRatio
+
+    /**
+     * 变焦的刻度盘（作者 2026-12-31 要的：不能只有 1、3、10 三档）。在几个档位上横着拖，展开成一条尺子，
+     * 倍数跟着手指连续地变；手指停住再松开，就停在那里；过一会儿自己收回成几个档位。整个过程不重新排版。
+     */
+    @Test fun draggingAcrossTheZoomRow_opensTheDial_andZoomsContinuously_withoutRelayout() {
+        launch().use { scenario ->
+            ready(scenario)
+            var chips = 0
+            scenario.onActivity { chips = it.findViewById<Chips>(R.id.ocam_zoom).childCount }
+            org.junit.Assume.assumeTrue("这台相机只有一档变焦，没有可拖的", chips >= 2)
+            val seen = ArrayList<Float>()                                  // 每一帧相机的倍数
+            var widest = 0f                                               // 刻度盘最多展开了多少
+            var down = 0L; var n = 0; var x = 0f; var y = 0f
+            fun send(a: MainActivity, action: Int): Float {
+                if (action == MotionEvent.ACTION_DOWN) { down = SystemClock.uptimeMillis(); n = 0 } else n++
+                val e = MotionEvent.obtain(down, down + (n * STEP_MS).toLong(), action, x, y, 0)
+                a.findViewById<View>(R.id.root).dispatchTouchEvent(e); e.recycle()
+                seen.add(zoomNow(a)); widest = maxOf(widest, Chrome.of(a)!!.dialShown)
+                return y
+            }
+            val steps = ArrayList<(MainActivity) -> Float?>()
+            steps.add { a -> val c = zoomRowCenter(a); x = c.first; y = c.second; send(a, MotionEvent.ACTION_DOWN) }
+            repeat(20) { steps.add { a -> x -= 5f * d; send(a, MotionEvent.ACTION_MOVE) } }      // 往左 100 dp：大的倍数过来
+            repeat(8) { steps.add { a -> send(a, MotionEvent.ACTION_MOVE) } }                    // 停住，不甩
+            steps.add { a -> send(a, MotionEvent.ACTION_UP) }
+            val frames = play(scenario, steps)
+            assertTrue("拖的时候刻度盘展开了：最多 $widest", widest > 0.9f)
+            assertEquals("从按下到停稳，没有重新排版", frames.first().measures, frames.last().measures)
+            waitUntil(scenario, "倍数停在手指松开的地方（1.6 到 2.1 倍之间，不是 1、3、10）", 10_000) { zoomNow(it) in 1.6f..2.1f }
+            val between = seen.filter { it > 1.05f && it < 1.75f }.distinct().size
+            assertTrue("拖的过程中倍数是连续变的：1 到 1.75 之间见到了 $between 个不同的倍数（$seen）", between >= 4)
+            waitUntil(scenario, "手指离开以后，刻度盘自己收回", 8_000) { Chrome.of(it)!!.dialShown == 0f && !Chrome.of(it)!!.moving }
+            scenario.onActivity { a ->
+                val row = a.findViewById<Chips>(R.id.ocam_zoom)
+                assertEquals("几个档位回来了", 1f, row.alpha, 0.001f)
+                assertEquals("选中的还是 1 到 3 之间的那一档", row.childCount - chips, row.selected)
+                assertTrue("它上面写的是实际的倍数：${row.getChildAt(row.selected).contentDescription}", row.getChildAt(row.selected).contentDescription.toString().contains(Regex("1[.,][6-9]|2([.,][01])?")))
+            }
+            // 收回以后，点一档照样能用
+            scenario.onActivity { it.findViewById<Chips>(R.id.ocam_zoom).getChildAt(0).performClick() }
+            waitUntil(scenario, "点第一档回到最小的那一档", 10_000) { zoomNow(it) < 1.05f && !Chrome.of(it)!!.moving }
+        }
+    }
+
+    /** 画面上两根手指张开：归我们管（不在主线程上碰相机），倍数变大，刻度盘跟着出来。 */
+    @Test fun pinchingOnThePreview_zooms_andShowsTheDial() {
+        launch().use { scenario ->
+            ready(scenario)
+            var chips = 0
+            scenario.onActivity { chips = it.findViewById<Chips>(R.id.ocam_zoom).childCount }
+            org.junit.Assume.assumeTrue("这台相机只有一档变焦", chips >= 2)
+            var widest = 0f
+            scenario.onActivity { a ->
+                val root = a.findViewById<View>(R.id.root)
+                val cx = root.width / 2f; val cy = middleOfPreview(a)
+                val props = Array(2) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+                val t0 = SystemClock.uptimeMillis(); var k = 0
+                fun send(action: Int, pointers: Int, half: Float) {
+                    val coords = Array(pointers) { i -> MotionEvent.PointerCoords().apply { x = cx + (if (i == 0) -half else half); y = cy; pressure = 1f; size = 1f } }
+                    val e = MotionEvent.obtain(t0, t0 + (k++ * STEP_MS).toLong(), action, pointers, props.copyOf(pointers), coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+                    root.dispatchTouchEvent(e); e.recycle()
+                    widest = maxOf(widest, Chrome.of(a)!!.dialShown)
+                }
+                var half = 100f * d
+                send(MotionEvent.ACTION_DOWN, 1, half)
+                send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, half)
+                repeat(20) { half += 5f * d; send(MotionEvent.ACTION_MOVE, 2, half) }               // 两指的距离从 200 dp 到 400 dp
+                send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, half)
+                send(MotionEvent.ACTION_UP, 1, half)
+            }
+            waitUntil(scenario, "两指张开，倍数变大了", 10_000) { zoomNow(it) > 1.4f }
+            waitUntil(scenario, "刻度盘出来过，手指离开以后收回", 8_000) { widest = maxOf(widest, Chrome.of(it)!!.dialShown); Chrome.of(it)!!.dialShown == 0f && !Chrome.of(it)!!.moving }
+            assertTrue("缩放的时候刻度盘出来了：最多 $widest", widest > 0f)
         }
     }
 }
