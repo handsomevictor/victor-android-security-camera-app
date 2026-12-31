@@ -100,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 37]
+        api: [34, "37.0"]        # Android 17 的 SDK 包名是 android-37.0，写 37 会找不到；要加引号，不然会被当成数字 37
         shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,6 +122,7 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          profile: pixel_8        # 和本机的模拟器（tools/emu.py）一样。不写的话是一块 320×480 的小屏，现在没有这样的手机，按钮排不下
           cores: 4
           ram-size: 4096M
           disk-size: 8G
